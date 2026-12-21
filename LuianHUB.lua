@@ -1,0 +1,1216 @@
+--[[
+	LuianHUB (new UI)  |  LocalScript
+	Put in: StarterPlayer > StarterPlayerScripts (in your own place / Studio)
+	PC:     RightShift toggles the menu
+	Mobile: tap the round "LH" button to open/close the menu
+	Tabs:   AIM | CHARACTER | ESP | SETTINGS
+	AIM:    toggle Aimbot, then switch on "FOV circle" in the dropdown
+	        (Visual Check, Team Check, circle size + color)
+	CHARACTER: WalkSpeed (10-300), Fly (10-100, on-screen up/down buttons), Noclip,
+	        Ragebot (flicks behind the nearest player within 450 studs, looks at their head, jumps back, repeats)
+	ESP:    2D Box, Skeleton, Name, Distance (each with its own color wheel)
+	The menu draws on top of the game's own interface (high DisplayOrder).
+	ESP and aimbot only work on players within MAX_DISTANCE studs (450).
+	On start a small black loading card (LuianHUB logo + snow + progress bar) shows for LOAD_TIME seconds, then the menu opens.
+	Set LOGO_ID (in the loading screen section) to your uploaded logo's Image ID.
+]]
+
+local Players = game:GetService("Players")
+local TweenService = game:GetService("TweenService")
+local UIS = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+local GuiService = game:GetService("GuiService")
+
+-- set to true to test the mobile button / fly buttons with a mouse in Studio
+local SHOW_MOBILE_UI_ON_PC = false
+
+local player = Players.LocalPlayer
+local showMobileUI = UIS.TouchEnabled or SHOW_MOBILE_UI_ON_PC
+
+local WHITE = Color3.fromRGB(255, 255, 255)
+local BLACK = Color3.fromRGB(0, 0, 0) -- pitch black
+local ROW = Color3.fromRGB(16, 16, 16)
+local GRAY = Color3.fromRGB(120, 120, 120)
+local INACTIVE = Color3.fromRGB(150, 150, 150)
+
+local WIN_W, WIN_H = 560, 420
+local SIDE_W = 160
+local TAB_NAMES = { "AIM", "CHARACTER", "ESP", "SETTINGS" }
+local TAB_H, TAB_GAP = 36, 6
+
+local visible = true
+local loading = true -- true while the loading screen is up (menu can't be toggled yet)
+local current = 1 -- selected tab
+local snowOn, snowWait = true, 0.12
+
+local MAX_DISTANCE = 450 -- ESP and aimbot ignore players farther than this (studs)
+
+---------------------------------------------------------------- helpers
+local function tween(obj, t, props, style, dir)
+	TweenService:Create(obj, TweenInfo.new(t, style or Enum.EasingStyle.Quint, dir or Enum.EasingDirection.Out), props):Play()
+end
+local function corner(o, r) local c = Instance.new("UICorner") c.CornerRadius = UDim.new(0, r) c.Parent = o end
+local function stroke(o, tr)
+	local s = Instance.new("UIStroke") s.Color = WHITE s.Transparency = tr or 0.75 s.Thickness = 1 s.Parent = o
+	return s
+end
+local function label(parent, text, size, font, color)
+	local l = Instance.new("TextLabel")
+	l.BackgroundTransparency = 1 l.Text = text l.TextSize = size l.Font = font or Enum.Font.GothamMedium
+	l.TextColor3 = color or WHITE l.Parent = parent
+	return l
+end
+
+-- shrinks the menu a bit on small phone screens so it always fits
+local function fitScale()
+	local vs = workspace.CurrentCamera.ViewportSize
+	return math.min(1, (vs.Y * 0.9) / WIN_H, (vs.X * 0.95) / WIN_W)
+end
+
+---------------------------------------------------------------- gui
+local gui = Instance.new("ScreenGui")
+gui.Name = "LuianHUB" gui.ResetOnSpawn = false gui.IgnoreGuiInset = true
+gui.DisplayOrder = 999        -- draws above the game's own interface
+gui.OnTopOfCoreBlur = true    -- stays visible even when Roblox blurs the screen (menus)
+gui.Parent = player:WaitForChild("PlayerGui")
+
+local main = Instance.new("CanvasGroup")
+main.AnchorPoint = Vector2.new(0.5, 0.5) main.Position = UDim2.fromScale(0.5, 0.5)
+main.Size = UDim2.fromOffset(WIN_W, WIN_H) main.BackgroundColor3 = BLACK
+main.GroupTransparency = 1 main.Parent = gui
+corner(main, 12) stroke(main, 0.75)
+local scale = Instance.new("UIScale") scale.Scale = 0.8 scale.Parent = main
+
+-- snowfall layer (behind everything in the window)
+local snow = Instance.new("Frame")
+snow.Size = UDim2.fromScale(1, 1) snow.BackgroundTransparency = 1 snow.ZIndex = 1 snow.Parent = main
+
+-- drag handle (top strip of the window)
+local dragBar = Instance.new("Frame")
+dragBar.Size = UDim2.new(1, 0, 0, 52) dragBar.BackgroundTransparency = 1 dragBar.ZIndex = 2 dragBar.Parent = main
+
+-- sidebar divider
+local divider = Instance.new("Frame")
+divider.Position = UDim2.fromOffset(SIDE_W, 0) divider.Size = UDim2.new(0, 1, 1, 0)
+divider.BackgroundColor3 = WHITE divider.BackgroundTransparency = 0.88 divider.BorderSizePixel = 0
+divider.ZIndex = 2 divider.Parent = main
+
+-- title with a smooth white <-> black colour transition
+local title = label(main, "LuianHUB", 24, Enum.Font.GothamBlack)
+title.Position = UDim2.fromOffset(18, 14) title.Size = UDim2.fromOffset(SIDE_W - 24, 36)
+title.TextXAlignment = Enum.TextXAlignment.Left title.ZIndex = 4
+local titleGrad = Instance.new("UIGradient")
+titleGrad.Color = ColorSequence.new({
+	ColorSequenceKeypoint.new(0, WHITE),
+	ColorSequenceKeypoint.new(1, BLACK),
+})
+titleGrad.Offset = Vector2.new(-1, 0)
+titleGrad.Parent = title
+TweenService:Create(titleGrad,
+	TweenInfo.new(2.6, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true),
+	{ Offset = Vector2.new(1, 0) }):Play()
+
+-- hint (bottom of the sidebar)
+local hint = label(main, showMobileUI and "Tap LH to hide" or "RightShift to hide", 11, Enum.Font.Gotham, GRAY)
+hint.Position = UDim2.new(0, 18, 1, -34) hint.Size = UDim2.fromOffset(SIDE_W - 24, 20)
+hint.TextXAlignment = Enum.TextXAlignment.Left hint.ZIndex = 4
+
+-- tabs
+local tabsFrame = Instance.new("Frame")
+tabsFrame.Position = UDim2.fromOffset(14, 64) tabsFrame.Size = UDim2.fromOffset(SIDE_W - 28, #TAB_NAMES * (TAB_H + TAB_GAP))
+tabsFrame.BackgroundTransparency = 1 tabsFrame.ZIndex = 3 tabsFrame.Parent = main
+
+local indicator = Instance.new("Frame") -- white pill that slides behind the selected tab
+indicator.Size = UDim2.new(1, 0, 0, TAB_H) indicator.BackgroundColor3 = WHITE
+indicator.BorderSizePixel = 0 indicator.ZIndex = 2 indicator.Parent = tabsFrame
+corner(indicator, 8)
+
+local tabs, tabPads = {}, {}
+for i, name in ipairs(TAB_NAMES) do
+	local b = Instance.new("TextButton")
+	b.Position = UDim2.fromOffset(0, (i - 1) * (TAB_H + TAB_GAP)) b.Size = UDim2.new(1, 0, 0, TAB_H)
+	b.BackgroundTransparency = 1 b.AutoButtonColor = false b.Text = name
+	b.Font = Enum.Font.GothamBold b.TextSize = 13 b.TextColor3 = (i == 1) and BLACK or INACTIVE
+	b.TextXAlignment = Enum.TextXAlignment.Left b.ZIndex = 3 b.Parent = tabsFrame
+	local pad = Instance.new("UIPadding") pad.PaddingLeft = UDim.new(0, 16) pad.Parent = b
+	tabs[i], tabPads[i] = b, pad
+end
+
+-- pages area
+local pagesFrame = Instance.new("Frame")
+pagesFrame.Position = UDim2.fromOffset(SIDE_W + 16, 14)
+pagesFrame.Size = UDim2.fromOffset(WIN_W - SIDE_W - 32, WIN_H - 28)
+pagesFrame.BackgroundTransparency = 1 pagesFrame.ZIndex = 2 pagesFrame.Parent = main
+
+local pages = {}
+local function makePage(name)
+	local page = Instance.new("CanvasGroup")
+	page.Size = UDim2.fromScale(1, 1) page.BackgroundTransparency = 1 page.ZIndex = 2
+	page.Visible = false page.GroupTransparency = 1 page.Parent = pagesFrame
+	local t = label(page, name, 18, Enum.Font.GothamBlack)
+	t.Position = UDim2.fromOffset(2, 0) t.Size = UDim2.fromOffset(250, 26) t.TextXAlignment = Enum.TextXAlignment.Left
+	local rowsFrame = Instance.new("Frame")
+	rowsFrame.Position = UDim2.fromOffset(0, 40) rowsFrame.Size = UDim2.new(1, 0, 1, -40)
+	rowsFrame.BackgroundTransparency = 1 rowsFrame.Parent = page
+	local l = Instance.new("UIListLayout") l.Padding = UDim.new(0, 8) l.Parent = rowsFrame
+	table.insert(pages, page)
+	return rowsFrame
+end
+
+---------------------------------------------------------------- components
+-- asGroup = true makes the row a CanvasGroup so things inside it get clipped (used for dropdowns)
+local function newRow(parent, name, height, asGroup)
+	local row = Instance.new(asGroup and "CanvasGroup" or "Frame")
+	row.Size = UDim2.new(1, 0, 0, height) row.BackgroundColor3 = ROW row.BackgroundTransparency = 0.2
+	row.Parent = parent corner(row, 8) stroke(row, 0.88)
+	local t = label(row, name, 14) t.Position = UDim2.fromOffset(12, 10) t.Size = UDim2.fromOffset(160, 20)
+	t.TextXAlignment = Enum.TextXAlignment.Left
+	return row
+end
+
+local function addToggle(row, callback, default)
+	local btn = Instance.new("TextButton")
+	btn.AnchorPoint = Vector2.new(1, 0) btn.Position = UDim2.new(1, -12, 0, 10) btn.Size = UDim2.fromOffset(40, 20)
+	btn.BackgroundColor3 = Color3.fromRGB(40, 40, 40) btn.Text = "" btn.AutoButtonColor = false btn.Parent = row
+	corner(btn, 10) stroke(btn, 0.6)
+	local knob = Instance.new("Frame")
+	knob.Size = UDim2.fromOffset(14, 14) knob.Position = UDim2.fromOffset(3, 3) knob.BackgroundColor3 = GRAY knob.Parent = btn
+	corner(knob, 7)
+	local on = default or false
+	if on then
+		btn.BackgroundColor3 = WHITE knob.Position = UDim2.fromOffset(23, 3) knob.BackgroundColor3 = BLACK
+	end
+	btn.MouseButton1Click:Connect(function()
+		on = not on
+		tween(knob, 0.25, { Position = on and UDim2.fromOffset(23, 3) or UDim2.fromOffset(3, 3), BackgroundColor3 = on and BLACK or GRAY })
+		tween(btn, 0.25, { BackgroundColor3 = on and WHITE or Color3.fromRGB(40, 40, 40) })
+		callback(on)
+	end)
+end
+
+local activeDrag -- slider drag (gets the mouse X)
+local wheelDrag  -- color wheel drag (gets the input position)
+local function addSlider(row, min, max, default, callback, noToggle)
+	local val = label(row, tostring(default), 13, Enum.Font.GothamBold)
+	val.AnchorPoint = Vector2.new(1, 0) val.Position = UDim2.new(1, noToggle and -12 or -62, 0, 10) val.Size = UDim2.fromOffset(50, 20)
+	val.TextXAlignment = Enum.TextXAlignment.Right
+
+	local bar = Instance.new("Frame")
+	bar.Position = UDim2.new(0, 12, 0, 46) bar.Size = UDim2.new(1, -24, 0, 6)
+	bar.BackgroundColor3 = Color3.fromRGB(45, 45, 45) bar.Parent = row corner(bar, 3)
+	local fill = Instance.new("Frame") fill.BackgroundColor3 = WHITE fill.Parent = bar corner(fill, 3)
+	local knob = Instance.new("Frame")
+	knob.AnchorPoint = Vector2.new(0.5, 0.5) knob.Size = UDim2.fromOffset(14, 14) knob.BackgroundColor3 = WHITE
+	knob.Parent = bar corner(knob, 7)
+
+	local function setRel(rel, animate)
+		rel = math.clamp(rel, 0, 1)
+		local v = math.floor(min + (max - min) * rel + 0.5)
+		local p = { Size = UDim2.new(rel, 0, 1, 0) }
+		if animate then
+			tween(fill, 0.08, p) tween(knob, 0.08, { Position = UDim2.new(rel, 0, 0.5, 0) })
+		else
+			fill.Size = p.Size knob.Position = UDim2.new(rel, 0, 0.5, 0)
+		end
+		val.Text = tostring(v) callback(v)
+	end
+	setRel((default - min) / (max - min))
+
+	local hit = Instance.new("TextButton")
+	hit.BackgroundTransparency = 1 hit.Text = "" hit.Position = UDim2.new(0, 0, 0, 34) hit.Size = UDim2.new(1, 0, 0, 26) hit.Parent = row
+	local function fromX(x) setRel((x - bar.AbsolutePosition.X) / bar.AbsoluteSize.X, true) end
+	hit.InputBegan:Connect(function(i)
+		if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+			activeDrag = fromX fromX(i.Position.X)
+		end
+	end)
+end
+
+-- swatch + dropdown color wheel for a row (row must be a CanvasGroup: newRow(..., true))
+local ESP_CLOSED, ESP_OPEN = 40, 124
+local pickers = {}
+
+local function addColorDropdown(row, default, callback)
+	local hue, sat, val = default:ToHSV()
+	local isOpen = false
+	local WHEEL, SEGMENTS = 64, 60
+	local rad = WHEEL / 2
+
+	local sw = Instance.new("TextButton")
+	sw.AnchorPoint = Vector2.new(1, 0) sw.Position = UDim2.new(1, -62, 0, 10) sw.Size = UDim2.fromOffset(20, 20)
+	sw.BackgroundColor3 = default sw.Text = "" sw.AutoButtonColor = false sw.Parent = row
+	corner(sw, 6) stroke(sw, 0.4)
+
+	local panel = Instance.new("CanvasGroup")
+	panel.Position = UDim2.fromOffset(0, 44) panel.Size = UDim2.new(1, 0, 0, 80)
+	panel.BackgroundTransparency = 1 panel.GroupTransparency = 1 panel.Parent = row
+
+	local wheelHolder = Instance.new("Frame")
+	wheelHolder.Position = UDim2.fromOffset(20, 4) wheelHolder.Size = UDim2.fromOffset(WHEEL, WHEEL)
+	wheelHolder.BackgroundTransparency = 1 wheelHolder.Parent = panel
+	local wheelGroup = Instance.new("CanvasGroup")
+	wheelGroup.Size = UDim2.fromScale(1, 1) wheelGroup.BackgroundTransparency = 1 wheelGroup.Parent = wheelHolder
+	corner(wheelGroup, rad)
+
+	for i = 0, SEGMENTS - 1 do
+		local ang = (i + 0.5) / SEGMENTS * 360
+		local a = math.rad(ang)
+		local w = Instance.new("Frame")
+		w.AnchorPoint = Vector2.new(0.5, 0.5)
+		w.Position = UDim2.fromOffset(rad + math.cos(a) * rad / 2, rad + math.sin(a) * rad / 2)
+		w.Size = UDim2.fromOffset(rad + 2, math.ceil(2 * math.pi * rad / SEGMENTS) + 2)
+		w.Rotation = ang w.BorderSizePixel = 0 w.BackgroundColor3 = WHITE w.Parent = wheelGroup
+		local g = Instance.new("UIGradient")
+		g.Color = ColorSequence.new(WHITE, Color3.fromHSV(ang / 360, 1, 1))
+		g.Parent = w
+	end
+	local dimmer = Instance.new("Frame")
+	dimmer.Size = UDim2.fromScale(1, 1) dimmer.BackgroundColor3 = BLACK dimmer.BackgroundTransparency = 1
+	dimmer.BorderSizePixel = 0 dimmer.ZIndex = 2 dimmer.Parent = wheelGroup
+
+	local knob = Instance.new("Frame")
+	knob.AnchorPoint = Vector2.new(0.5, 0.5) knob.Size = UDim2.fromOffset(10, 10)
+	knob.BackgroundColor3 = WHITE knob.ZIndex = 3 knob.Parent = wheelHolder
+	corner(knob, 5) stroke(knob, 0).Color = BLACK
+	local function placeKnob()
+		local a = hue * 2 * math.pi
+		knob.Position = UDim2.fromScale(0.5 + math.cos(a) * sat / 2, 0.5 + math.sin(a) * sat / 2)
+	end
+	placeKnob()
+
+	local hexLbl = label(panel, "#FFFFFF", 12, Enum.Font.Code, GRAY)
+	hexLbl.Position = UDim2.fromOffset(112, 58) hexLbl.Size = UDim2.fromOffset(100, 16)
+	hexLbl.TextXAlignment = Enum.TextXAlignment.Left
+
+	local function applyColor()
+		local c = Color3.fromHSV(hue, sat, val)
+		sw.BackgroundColor3 = c
+		hexLbl.Text = "#" .. string.upper(c:ToHex())
+		dimmer.BackgroundTransparency = val
+		callback(c)
+	end
+
+	local brightRow = Instance.new("Frame")
+	brightRow.Position = UDim2.fromOffset(100, 0) brightRow.Size = UDim2.new(1, -100, 0, 62)
+	brightRow.BackgroundTransparency = 1 brightRow.Parent = panel
+	local brightLbl = label(brightRow, "Brightness", 12, Enum.Font.Gotham, GRAY)
+	brightLbl.Position = UDim2.fromOffset(12, 10) brightLbl.Size = UDim2.fromOffset(100, 20)
+	brightLbl.TextXAlignment = Enum.TextXAlignment.Left
+	addSlider(brightRow, 0, 100, math.floor(val * 100 + 0.5), function(v) val = v / 100 applyColor() end, true)
+
+	local function pickWheel(pos)
+		local inset = GuiService:GetGuiInset()
+		local center = wheelHolder.AbsolutePosition + wheelHolder.AbsoluteSize / 2
+		local radius = wheelHolder.AbsoluteSize.X / 2
+		local dx, dy = pos.X - center.X, pos.Y + inset.Y - center.Y
+		hue = (math.atan2(dy, dx) % (2 * math.pi)) / (2 * math.pi)
+		sat = math.min(math.sqrt(dx * dx + dy * dy), radius) / radius
+		placeKnob()
+		applyColor()
+	end
+	local hit = Instance.new("TextButton")
+	hit.BackgroundTransparency = 1 hit.Text = "" hit.Size = UDim2.fromScale(1, 1) hit.ZIndex = 5 hit.Parent = wheelHolder
+	hit.InputBegan:Connect(function(i)
+		if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+			wheelDrag = pickWheel
+			pickWheel(i.Position)
+		end
+	end)
+
+	-- open / close (only one picker open at a time)
+	local function setOpen(open)
+		if open == isOpen then return end
+		if open then for _, p in ipairs(pickers) do p.close() end end
+		isOpen = open
+		tween(row, 0.35, { Size = UDim2.new(1, 0, 0, open and ESP_OPEN or ESP_CLOSED) })
+		if open then
+			task.delay(0.12, function() if isOpen then tween(panel, 0.25, { GroupTransparency = 0 }) end end)
+		else
+			tween(panel, 0.12, { GroupTransparency = 1 })
+		end
+	end
+	table.insert(pickers, { close = function() setOpen(false) end })
+	sw.Activated:Connect(function() setOpen(not isOpen) end)
+end
+
+---------------------------------------------------------------- features: character
+local DEFAULT_WALKSPEED = 16
+local wsOn, wsValue = false, 50
+local flyOn, flySpeed = false, 60
+local noclipOn = false
+local flyUp, flyDown = false, false
+local bv, bg
+local noclipParts = setmetatable({}, { __mode = "k" }) -- parts we switched off, so we can restore them
+
+-- on-screen fly buttons (hold to go up / down), shown while Fly is on
+local flyPad = Instance.new("Frame")
+flyPad.AnchorPoint = Vector2.new(1, 0.5) flyPad.Position = UDim2.new(1, -24, 0.5, -40)
+flyPad.Size = UDim2.fromOffset(54, 120) flyPad.BackgroundTransparency = 1
+flyPad.Visible = false flyPad.ZIndex = 10 flyPad.Parent = gui
+
+local function padButton(txt, y, setter)
+	local b = Instance.new("TextButton")
+	b.Position = UDim2.fromOffset(0, y) b.Size = UDim2.fromOffset(54, 54)
+	b.BackgroundColor3 = BLACK b.Text = txt b.TextColor3 = WHITE
+	b.Font = Enum.Font.GothamBlack b.TextSize = 20 b.AutoButtonColor = false
+	b.ZIndex = 10 b.Parent = flyPad
+	corner(b, 27) stroke(b, 0.4)
+	b.InputBegan:Connect(function(i)
+		if i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseButton1 then
+			setter(true)
+			tween(b, 0.1, { BackgroundColor3 = Color3.fromRGB(70, 70, 70) })
+			local conn
+			conn = i.Changed:Connect(function()
+				if i.UserInputState == Enum.UserInputState.End then
+					setter(false)
+					tween(b, 0.15, { BackgroundColor3 = BLACK })
+					conn:Disconnect()
+				end
+			end)
+		end
+	end)
+end
+padButton("▲", 0, function(v) flyUp = v end)
+padButton("▼", 66, function(v) flyDown = v end)
+
+local function getChar()
+	local c = player.Character
+	return c, c and c:FindFirstChildOfClass("Humanoid"), c and c:FindFirstChild("HumanoidRootPart")
+end
+
+local function stopFly()
+	flyUp, flyDown = false, false
+	if bv then bv:Destroy() bv = nil end
+	if bg then bg:Destroy() bg = nil end
+	local _, hum = getChar()
+	if hum then hum.PlatformStand = false hum:ChangeState(Enum.HumanoidStateType.GettingUp) end
+end
+
+local function setNoclip(on)
+	noclipOn = on
+	if not on then
+		for part in pairs(noclipParts) do
+			if part.Parent then part.CanCollide = true end
+		end
+		table.clear(noclipParts)
+	end
+end
+
+RunService.Heartbeat:Connect(function()
+	local _, hum, hrp = getChar()
+	if not hum then return end
+	if wsOn then hum.WalkSpeed = wsValue end
+	if flyOn and hrp then
+		if not bv or bv.Parent ~= hrp then
+			if bv then bv:Destroy() end if bg then bg:Destroy() end
+			bv = Instance.new("BodyVelocity") bv.MaxForce = Vector3.one * 9e9 bv.Velocity = Vector3.zero bv.Parent = hrp
+			bg = Instance.new("BodyGyro") bg.MaxTorque = Vector3.one * 9e9 bg.P = 9e4 bg.Parent = hrp
+		end
+		hum.PlatformStand = true
+
+		-- vertical: only the on-screen up/down buttons
+		local vert = 0
+		if flyUp then vert += 1 end
+		if flyDown then vert -= 1 end
+
+		-- horizontal: joystick, steered by where the camera looks (look up = climb, look down = dive)
+		local cam = workspace.CurrentCamera
+		local look = cam.CFrame.LookVector
+		local move = hum.MoveDirection
+		local flatLook = Vector3.new(look.X, 0, look.Z)
+		local dir = move
+		if move.Magnitude > 0 and flatLook.Magnitude > 0.05 then
+			flatLook = flatLook.Unit
+			local flatRight = flatLook:Cross(Vector3.yAxis)
+			dir = look * move:Dot(flatLook) + flatRight * move:Dot(flatRight)
+		end
+
+		bv.Velocity = dir * flySpeed + Vector3.new(0, vert * flySpeed, 0)
+		bg.CFrame = cam.CFrame
+	end
+end)
+
+RunService.Stepped:Connect(function()
+	if not noclipOn then return end
+	local char = player.Character
+	if not char then return end
+	for _, p in ipairs(char:GetDescendants()) do
+		if p:IsA("BasePart") and p.CanCollide then
+			noclipParts[p] = true
+			p.CanCollide = false
+		end
+	end
+end)
+
+---------------------------------------------------------------- features: esp (2D box, skeleton, name, distance)
+local espOn = { box = false, skel = false, name = false, dist = false }
+local espColor = { box = WHITE, skel = WHITE, name = WHITE, dist = Color3.fromRGB(200, 200, 200) }
+local esp = {}
+
+local espLayer = Instance.new("Frame")
+espLayer.Size = UDim2.fromScale(1, 1) espLayer.BackgroundTransparency = 1
+espLayer.ZIndex = 0 espLayer.Parent = gui -- behind the menu
+
+local R15_BONES = {
+	{"Head","UpperTorso"}, {"UpperTorso","LowerTorso"},
+	{"UpperTorso","LeftUpperArm"}, {"LeftUpperArm","LeftLowerArm"}, {"LeftLowerArm","LeftHand"},
+	{"UpperTorso","RightUpperArm"}, {"RightUpperArm","RightLowerArm"}, {"RightLowerArm","RightHand"},
+	{"LowerTorso","LeftUpperLeg"}, {"LeftUpperLeg","LeftLowerLeg"}, {"LeftLowerLeg","LeftFoot"},
+	{"LowerTorso","RightUpperLeg"}, {"RightUpperLeg","RightLowerLeg"}, {"RightLowerLeg","RightFoot"},
+}
+local R6_BONES = {
+	{"Head","Torso"}, {"Torso","Left Arm"}, {"Torso","Right Arm"},
+	{"Torso","Left Leg"}, {"Torso","Right Leg"},
+}
+
+local function makeEsp(plr)
+	local box = Instance.new("Frame")
+	box.BackgroundTransparency = 1 box.BorderSizePixel = 0 box.Visible = false box.Parent = espLayer
+	local boxStroke = stroke(box, 0) boxStroke.Thickness = 1.5
+
+	local nameLbl = label(espLayer, plr.Name, 12, Enum.Font.GothamBold)
+	nameLbl.AnchorPoint = Vector2.new(0.5, 1) nameLbl.Size = UDim2.fromOffset(140, 14)
+	nameLbl.TextStrokeTransparency = 0.4 nameLbl.Visible = false
+
+	local distLbl = label(espLayer, "", 11, Enum.Font.GothamMedium)
+	distLbl.AnchorPoint = Vector2.new(0.5, 0) distLbl.Size = UDim2.fromOffset(140, 14)
+	distLbl.TextStrokeTransparency = 0.4 distLbl.Visible = false
+
+	local bones = {}
+	for i = 1, #R15_BONES do
+		local f = Instance.new("Frame")
+		f.AnchorPoint = Vector2.new(0.5, 0.5) f.BackgroundColor3 = WHITE
+		f.BorderSizePixel = 0 f.Visible = false f.Parent = espLayer
+		bones[i] = f
+	end
+
+	esp[plr] = { box = box, boxStroke = boxStroke, name = nameLbl, dist = distLbl, bones = bones }
+	return esp[plr]
+end
+
+local function hideBones(e, from)
+	for i = from, #e.bones do e.bones[i].Visible = false end
+end
+local function hideEsp(e)
+	e.box.Visible = false e.name.Visible = false e.dist.Visible = false hideBones(e, 1)
+end
+
+Players.PlayerRemoving:Connect(function(plr)
+	local e = esp[plr]
+	if not e then return end
+	e.box:Destroy() e.name:Destroy() e.dist:Destroy()
+	for _, b in ipairs(e.bones) do b:Destroy() end
+	esp[plr] = nil
+end)
+
+RunService.RenderStepped:Connect(function()
+	local cam = workspace.CurrentCamera
+	local anyOn = espOn.box or espOn.skel or espOn.name or espOn.dist
+	local myRoot = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
+	local origin = myRoot and myRoot.Position or cam.CFrame.Position
+
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if plr == player then continue end
+		local e = esp[plr] or makeEsp(plr)
+		local char = plr.Character
+		local hum = char and char:FindFirstChildOfClass("Humanoid")
+		local hrp = char and char:FindFirstChild("HumanoidRootPart")
+
+		local center, onScreen
+		if anyOn and hum and hrp and hum.Health > 0
+			and (hrp.Position - origin).Magnitude <= MAX_DISTANCE then
+			center, onScreen = cam:WorldToViewportPoint(hrp.Position)
+		end
+
+		if not onScreen then
+			hideEsp(e)
+		else
+			local top = cam:WorldToViewportPoint(hrp.Position + Vector3.new(0, 2.8, 0))
+			local bot = cam:WorldToViewportPoint(hrp.Position - Vector3.new(0, 3.2, 0))
+			local h = math.abs(bot.Y - top.Y)
+			local w = h * 0.6
+
+			-- 2D box
+			if espOn.box then
+				e.box.Position = UDim2.fromOffset(center.X - w / 2, top.Y)
+				e.box.Size = UDim2.fromOffset(w, h)
+				e.boxStroke.Color = espColor.box
+				e.box.Visible = true
+			else
+				e.box.Visible = false
+			end
+
+			-- name (above the head)
+			if espOn.name then
+				e.name.Position = UDim2.fromOffset(center.X, top.Y - 2)
+				e.name.TextColor3 = espColor.name
+				e.name.Visible = true
+			else
+				e.name.Visible = false
+			end
+
+			-- distance (below the feet)
+			if espOn.dist then
+				local d = (hrp.Position - origin).Magnitude
+				e.dist.Text = string.format("%d studs", math.floor(d + 0.5))
+				e.dist.Position = UDim2.fromOffset(center.X, bot.Y + 2)
+				e.dist.TextColor3 = espColor.dist
+				e.dist.Visible = true
+			else
+				e.dist.Visible = false
+			end
+
+			-- skeleton
+			if espOn.skel then
+				local defs = hum.RigType == Enum.HumanoidRigType.R15 and R15_BONES or R6_BONES
+				for i, pair in ipairs(defs) do
+					local a, b = char:FindFirstChild(pair[1]), char:FindFirstChild(pair[2])
+					local f = e.bones[i]
+					if a and b then
+						local pa = cam:WorldToViewportPoint(a.Position)
+						local pb = cam:WorldToViewportPoint(b.Position)
+						if pa.Z > 0 and pb.Z > 0 then
+							local dx, dy = pb.X - pa.X, pb.Y - pa.Y
+							f.Size = UDim2.fromOffset(math.sqrt(dx * dx + dy * dy), 1.5)
+							f.Position = UDim2.fromOffset((pa.X + pb.X) / 2, (pa.Y + pb.Y) / 2)
+							f.Rotation = math.deg(math.atan2(dy, dx))
+							f.BackgroundColor3 = espColor.skel
+							f.Visible = true
+						else
+							f.Visible = false
+						end
+					else
+						f.Visible = false
+					end
+				end
+				hideBones(e, #defs + 1)
+			else
+				hideBones(e, 1)
+			end
+		end
+	end
+end)
+
+---------------------------------------------------------------- features: aimbot (FOV circle)
+local aimOn, fovOn = false, false
+local FOV_RADIUS = 120 -- pixels (changed by the Circle size slider)
+local fovShown, locked = false, false
+
+local fovCircle = Instance.new("Frame")
+fovCircle.AnchorPoint = Vector2.new(0.5, 0.5) fovCircle.Position = UDim2.fromScale(0.5, 0.5)
+fovCircle.Size = UDim2.fromOffset(FOV_RADIUS * 2, FOV_RADIUS * 2) fovCircle.BackgroundTransparency = 1
+fovCircle.Visible = false fovCircle.Parent = espLayer
+local fovCorner = Instance.new("UICorner") fovCorner.CornerRadius = UDim.new(0.5, 0) fovCorner.Parent = fovCircle
+local fovStroke = stroke(fovCircle, 1) fovStroke.Thickness = 1.5
+local fovScale = Instance.new("UIScale") fovScale.Parent = fovCircle
+
+-- the circle only shows (and the aimbot only works) while Aimbot AND FOV circle are both on
+local function refreshFov()
+	local show = aimOn and fovOn
+	if show == fovShown then return end
+	fovShown = show
+	if show then
+		fovCircle.Visible = true
+		fovScale.Scale = 0.6
+		fovStroke.Transparency = 1
+		tween(fovScale, 0.45, { Scale = 1 }, Enum.EasingStyle.Back)
+		tween(fovStroke, 0.3, { Transparency = locked and 0 or 0.35 })
+	else
+		tween(fovScale, 0.25, { Scale = 0.7 }, Enum.EasingStyle.Quint, Enum.EasingDirection.In)
+		tween(fovStroke, 0.25, { Transparency = 1 })
+		task.delay(0.28, function() if not fovShown then fovCircle.Visible = false end end)
+	end
+end
+
+local visCheckOn = false  -- Visual Check: only lock onto players you can see
+local teamCheckOn = false -- Team Check: only lock onto the opposite team
+
+local rayParams = RaycastParams.new()
+rayParams.FilterType = Enum.RaycastFilterType.Exclude
+rayParams.IgnoreWater = true
+rayParams.RespectCanCollide = true -- non-solid stuff (hats, decor) doesn't block the check
+
+-- returns the part to aim at (body first, then head), or nil if the player is hidden behind something
+local function visiblePart(char, hrp, origin)
+	local head = char:FindFirstChild("Head")
+	for _, part in ipairs({ hrp, head }) do
+		if part then
+			local result = workspace:Raycast(origin, part.Position - origin, rayParams)
+			if not result or result.Instance:IsDescendantOf(char) then
+				return part
+			end
+		end
+	end
+	return nil
+end
+
+-- runs just after the default camera script, so the camera snaps to the target every frame
+RunService:BindToRenderStep("LuianAimAssist", Enum.RenderPriority.Camera.Value + 1, function()
+	if not fovShown then return end
+	local cam = workspace.CurrentCamera
+	local vs = cam.ViewportSize
+	local screenCenter = Vector2.new(vs.X / 2, vs.Y / 2)
+	local myRoot = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
+	local origin = myRoot and myRoot.Position or cam.CFrame.Position
+
+	if visCheckOn then
+		rayParams.FilterDescendantsInstances = { player.Character }
+	end
+
+	local best, bestDist
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if plr ~= player and not (teamCheckOn and player.Team and plr.Team == player.Team) then
+			local char = plr.Character
+			local hum = char and char:FindFirstChildOfClass("Humanoid")
+			local hrp = char and char:FindFirstChild("HumanoidRootPart")
+			if hum and hrp and hum.Health > 0 and (hrp.Position - origin).Magnitude <= MAX_DISTANCE then
+				local p, onScreen = cam:WorldToViewportPoint(hrp.Position)
+				if onScreen then
+					local d = (Vector2.new(p.X, p.Y) - screenCenter).Magnitude
+					if d <= FOV_RADIUS and (not bestDist or d < bestDist) then
+						local aimPart = hrp
+						if visCheckOn then
+							aimPart = visiblePart(char, hrp, cam.CFrame.Position)
+						end
+						if aimPart then
+							best, bestDist = aimPart, d
+						end
+					end
+				end
+			end
+		end
+	end
+
+	local isLocked = best ~= nil
+	if isLocked ~= locked then
+		locked = isLocked
+		tween(fovStroke, 0.12, { Transparency = locked and 0 or 0.35 })
+	end
+	if best then
+		cam.CFrame = CFrame.lookAt(cam.CFrame.Position, best.Position)
+	end
+end)
+
+---------------------------------------------------------------- features: ragebot (flick behind a player, look at their head, jump back, repeat)
+local rageOn = false
+local RAGE_BEHIND = 4          -- studs behind the target
+local RAGE_AT_TARGET = 0.001   -- seconds spent behind the target (one frame is the real minimum)
+local RAGE_AT_HOME = 0.1       -- seconds spent back at your last location before the next flick
+local RAGE_AIM_CAMERA = true   -- snap the camera onto the target's head while behind them
+local rageHome                 -- CFrame of your last location (where you jump back to)
+local rageAtTarget = false
+local rageNext = 0
+
+local function validRageTarget(plr, origin)
+	if plr == player then return false end
+	if teamCheckOn and player.Team and plr.Team == player.Team then return false end
+	local char = plr.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	local hrp = char and char:FindFirstChild("HumanoidRootPart")
+	return hum ~= nil and hrp ~= nil and hum.Health > 0
+		and (hrp.Position - origin).Magnitude <= MAX_DISTANCE -- only players inside the 450 stud radius
+end
+
+local function rageReturn(myHrp)
+	if rageAtTarget and rageHome and myHrp then
+		myHrp.CFrame = rageHome
+		myHrp.AssemblyLinearVelocity = Vector3.zero
+		myHrp.AssemblyAngularVelocity = Vector3.zero
+	end
+	rageAtTarget = false
+end
+
+RunService.Heartbeat:Connect(function()
+	if not rageOn then return end
+	local _, _, myHrp = getChar()
+	if not myHrp then rageAtTarget = false return end
+	local now = os.clock()
+
+	-- currently behind a player: after RAGE_AT_TARGET, jump back to the last location
+	if rageAtTarget then
+		if now >= rageNext then
+			rageReturn(myHrp)
+			rageNext = now + RAGE_AT_HOME
+		end
+		return
+	end
+	if now < rageNext then return end
+
+	-- pick the nearest valid player inside the radius
+	local origin = myHrp.Position
+	local target, bestD
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if validRageTarget(plr, origin) then
+			local d = (plr.Character.HumanoidRootPart.Position - origin).Magnitude
+			if not bestD or d < bestD then
+				target, bestD = plr, d
+			end
+		end
+	end
+	if not target then return end
+
+	local tChar = target.Character
+	local tHrp = tChar.HumanoidRootPart
+	local head = tChar:FindFirstChild("Head") or tHrp
+
+	rageHome = myHrp.CFrame -- remember where we were
+	local behind = tHrp.CFrame:PointToWorldSpace(Vector3.new(0, 0, RAGE_BEHIND)) -- +Z = directly behind them
+	-- turn the body toward their head (kept level so the character doesn't tilt)
+	local lookFlat = Vector3.new(head.Position.X, behind.Y, head.Position.Z)
+	myHrp.CFrame = CFrame.lookAt(behind, lookFlat)
+	myHrp.AssemblyLinearVelocity = Vector3.zero
+	myHrp.AssemblyAngularVelocity = Vector3.zero
+
+	if RAGE_AIM_CAMERA then
+		local cam = workspace.CurrentCamera
+		local camPos = cam.CFrame.Position + (behind - origin)
+		cam.CFrame = CFrame.lookAt(camPos, head.Position)
+	end
+
+	rageAtTarget = true
+	rageNext = now + RAGE_AT_TARGET
+end)
+
+---------------------------------------------------------------- pages
+-- AIM (Aimbot toggle with an "FOV circle" dropdown: toggle + visual check + team check + size + color)
+local aimRows = makePage("AIM")
+local AIM_CLOSED, AIM_OPEN = 40, 336
+local aimRow = newRow(aimRows, "Aimbot", AIM_CLOSED, true)
+local GREY_TXT = Color3.fromRGB(200, 200, 200)
+
+local subGroup = Instance.new("CanvasGroup")
+subGroup.Position = UDim2.fromOffset(0, 44) subGroup.Size = UDim2.new(1, 0, 0, 292)
+subGroup.BackgroundTransparency = 1 subGroup.GroupTransparency = 1 subGroup.Parent = aimRow
+local sep = Instance.new("Frame")
+sep.Position = UDim2.fromOffset(12, 0) sep.Size = UDim2.new(1, -24, 0, 1)
+sep.BackgroundColor3 = WHITE sep.BackgroundTransparency = 0.9 sep.BorderSizePixel = 0 sep.Parent = subGroup
+local subLbl = label(subGroup, "FOV circle", 13, Enum.Font.Gotham, GREY_TXT)
+subLbl.Position = UDim2.fromOffset(24, 10) subLbl.Size = UDim2.fromOffset(140, 20)
+subLbl.TextXAlignment = Enum.TextXAlignment.Left
+addToggle(subGroup, function(on) fovOn = on refreshFov() end)
+
+-- Visual Check (only lock onto players you can actually see)
+local visRow = Instance.new("Frame")
+visRow.Position = UDim2.fromOffset(0, 40) visRow.Size = UDim2.new(1, 0, 0, 40)
+visRow.BackgroundTransparency = 1 visRow.Parent = subGroup
+local visLbl = label(visRow, "Visual Check", 13, Enum.Font.Gotham, GREY_TXT)
+visLbl.Position = UDim2.fromOffset(24, 10) visLbl.Size = UDim2.fromOffset(140, 20)
+visLbl.TextXAlignment = Enum.TextXAlignment.Left
+addToggle(visRow, function(on) visCheckOn = on end)
+
+-- Team Check (only lock onto players on the opposite team)
+local teamRow = Instance.new("Frame")
+teamRow.Position = UDim2.fromOffset(0, 80) teamRow.Size = UDim2.new(1, 0, 0, 40)
+teamRow.BackgroundTransparency = 1 teamRow.Parent = subGroup
+local teamLbl = label(teamRow, "Team Check", 13, Enum.Font.Gotham, GREY_TXT)
+teamLbl.Position = UDim2.fromOffset(24, 10) teamLbl.Size = UDim2.fromOffset(140, 20)
+teamLbl.TextXAlignment = Enum.TextXAlignment.Left
+addToggle(teamRow, function(on) teamCheckOn = on end)
+
+-- circle size (10-150)
+local sizeRow = Instance.new("Frame")
+sizeRow.Position = UDim2.fromOffset(0, 120) sizeRow.Size = UDim2.new(1, 0, 0, 62)
+sizeRow.BackgroundTransparency = 1 sizeRow.Parent = subGroup
+local sizeLbl = label(sizeRow, "Circle size", 13, Enum.Font.Gotham, GREY_TXT)
+sizeLbl.Position = UDim2.fromOffset(24, 10) sizeLbl.Size = UDim2.fromOffset(140, 20)
+sizeLbl.TextXAlignment = Enum.TextXAlignment.Left
+addSlider(sizeRow, 10, 150, FOV_RADIUS, function(v)
+	FOV_RADIUS = v
+	fovCircle.Size = UDim2.fromOffset(v * 2, v * 2)
+end, true)
+
+-- circle color (wheel + brightness)
+local fovHue, fovSat, fovVal = 0, 0, 1 -- starts white
+local WHEEL, SEGMENTS = 76, 90
+
+local colorRow = Instance.new("Frame")
+colorRow.Position = UDim2.fromOffset(0, 182) colorRow.Size = UDim2.new(1, 0, 0, 110)
+colorRow.BackgroundTransparency = 1 colorRow.Parent = subGroup
+local colorLbl = label(colorRow, "Circle color", 13, Enum.Font.Gotham, GREY_TXT)
+colorLbl.Position = UDim2.fromOffset(24, 4) colorLbl.Size = UDim2.fromOffset(140, 20)
+colorLbl.TextXAlignment = Enum.TextXAlignment.Left
+
+local wheelHolder = Instance.new("Frame")
+wheelHolder.Position = UDim2.fromOffset(24, 28) wheelHolder.Size = UDim2.fromOffset(WHEEL, WHEEL)
+wheelHolder.BackgroundTransparency = 1 wheelHolder.Parent = colorRow
+local wheelGroup = Instance.new("CanvasGroup") -- clips the wedges into a circle
+wheelGroup.Size = UDim2.fromScale(1, 1) wheelGroup.BackgroundTransparency = 1 wheelGroup.Parent = wheelHolder
+corner(wheelGroup, WHEEL / 2)
+
+-- wheel = rotated wedges, white at the centre fading to the hue at the edge (no image assets needed)
+local rad = WHEEL / 2
+for i = 0, SEGMENTS - 1 do
+	local ang = (i + 0.5) / SEGMENTS * 360
+	local a = math.rad(ang)
+	local w = Instance.new("Frame")
+	w.AnchorPoint = Vector2.new(0.5, 0.5)
+	w.Position = UDim2.fromOffset(rad + math.cos(a) * rad / 2, rad + math.sin(a) * rad / 2)
+	w.Size = UDim2.fromOffset(rad + 2, math.ceil(2 * math.pi * rad / SEGMENTS) + 2)
+	w.Rotation = ang w.BorderSizePixel = 0 w.BackgroundColor3 = WHITE w.Parent = wheelGroup
+	local g = Instance.new("UIGradient")
+	g.Color = ColorSequence.new(WHITE, Color3.fromHSV(ang / 360, 1, 1))
+	g.Parent = w
+end
+local dimmer = Instance.new("Frame") -- black overlay, driven by the brightness slider
+dimmer.Size = UDim2.fromScale(1, 1) dimmer.BackgroundColor3 = BLACK dimmer.BackgroundTransparency = 1
+dimmer.BorderSizePixel = 0 dimmer.ZIndex = 2 dimmer.Parent = wheelGroup
+
+local wheelKnob = Instance.new("Frame")
+wheelKnob.AnchorPoint = Vector2.new(0.5, 0.5) wheelKnob.Position = UDim2.fromScale(0.5, 0.5)
+wheelKnob.Size = UDim2.fromOffset(10, 10) wheelKnob.BackgroundColor3 = WHITE wheelKnob.ZIndex = 3
+wheelKnob.Parent = wheelHolder
+corner(wheelKnob, 5) stroke(wheelKnob, 0).Color = BLACK
+
+local swatch = Instance.new("Frame")
+swatch.Position = UDim2.fromOffset(122, 88) swatch.Size = UDim2.fromOffset(16, 16)
+swatch.BackgroundColor3 = WHITE swatch.Parent = colorRow
+corner(swatch, 4) stroke(swatch, 0.5)
+local hexLbl = label(colorRow, "#FFFFFF", 12, Enum.Font.Code, GRAY)
+hexLbl.Position = UDim2.fromOffset(146, 86) hexLbl.Size = UDim2.fromOffset(80, 20)
+hexLbl.TextXAlignment = Enum.TextXAlignment.Left
+
+local function applyColor()
+	local c = Color3.fromHSV(fovHue, fovSat, fovVal)
+	fovStroke.Color = c
+	swatch.BackgroundColor3 = c
+	hexLbl.Text = "#" .. string.upper(c:ToHex())
+	dimmer.BackgroundTransparency = fovVal
+end
+
+local brightRow = Instance.new("Frame")
+brightRow.Position = UDim2.fromOffset(110, 20) brightRow.Size = UDim2.new(1, -110, 0, 62)
+brightRow.BackgroundTransparency = 1 brightRow.Parent = colorRow
+local brightLbl = label(brightRow, "Brightness", 12, Enum.Font.Gotham, GRAY)
+brightLbl.Position = UDim2.fromOffset(12, 10) brightLbl.Size = UDim2.fromOffset(100, 20)
+brightLbl.TextXAlignment = Enum.TextXAlignment.Left
+addSlider(brightRow, 0, 100, 100, function(v) fovVal = v / 100 applyColor() end, true)
+
+local function pickWheel(pos)
+	local inset = GuiService:GetGuiInset()
+	local center = wheelHolder.AbsolutePosition + wheelHolder.AbsoluteSize / 2
+	local radius = wheelHolder.AbsoluteSize.X / 2
+	local dx, dy = pos.X - center.X, pos.Y + inset.Y - center.Y
+	local d = math.min(math.sqrt(dx * dx + dy * dy), radius)
+	fovHue = (math.atan2(dy, dx) % (2 * math.pi)) / (2 * math.pi)
+	fovSat = d / radius
+	local a = fovHue * 2 * math.pi
+	wheelKnob.Position = UDim2.fromScale(0.5 + math.cos(a) * fovSat / 2, 0.5 + math.sin(a) * fovSat / 2)
+	applyColor()
+end
+local wheelHit = Instance.new("TextButton")
+wheelHit.BackgroundTransparency = 1 wheelHit.Text = "" wheelHit.Size = UDim2.fromScale(1, 1)
+wheelHit.ZIndex = 5 wheelHit.Parent = wheelHolder
+wheelHit.InputBegan:Connect(function(i)
+	if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+		wheelDrag = pickWheel
+		pickWheel(i.Position)
+	end
+end)
+
+local aimOpen = false
+local function setAimDropdown(open)
+	if open == aimOpen then return end
+	aimOpen = open
+	tween(aimRow, 0.45, { Size = UDim2.new(1, 0, 0, open and AIM_OPEN or AIM_CLOSED) })
+	if open then
+		task.delay(0.15, function() if aimOpen then tween(subGroup, 0.3, { GroupTransparency = 0 }) end end)
+	else
+		tween(subGroup, 0.15, { GroupTransparency = 1 })
+	end
+end
+
+addToggle(aimRow, function(on)
+	aimOn = on
+	setAimDropdown(on)
+	refreshFov()
+end)
+
+-- CHARACTER
+local charRows = makePage("CHARACTER")
+local rc1 = newRow(charRows, "WalkSpeed", 62)
+addToggle(rc1, function(on)
+	wsOn = on
+	if not on then local _, h = getChar() if h then h.WalkSpeed = DEFAULT_WALKSPEED end end
+end)
+addSlider(rc1, 10, 300, wsValue, function(v) wsValue = v end)
+local rc2 = newRow(charRows, "Fly", 62)
+addToggle(rc2, function(on)
+	flyOn = on
+	flyPad.Visible = on
+	if not on then stopFly() end
+end)
+addSlider(rc2, 10, 100, flySpeed, function(v) flySpeed = v end)
+local rc3 = newRow(charRows, "Noclip", 40)
+addToggle(rc3, setNoclip)
+local rc4 = newRow(charRows, "Ragebot", 40)
+addToggle(rc4, function(on)
+	rageOn = on
+	if not on then
+		local _, _, h = getChar()
+		rageReturn(h) -- if we're mid-flick, go back to the last location
+		rageNext = 0
+	end
+end)
+
+-- ESP
+local espRows = makePage("ESP")
+local function espRow(name, key)
+	local r = newRow(espRows, name, ESP_CLOSED, true)
+	addColorDropdown(r, espColor[key], function(c) espColor[key] = c end)
+	addToggle(r, function(on) espOn[key] = on end)
+end
+espRow("2D Box", "box")
+espRow("Skeleton", "skel")
+espRow("Name", "name")
+espRow("Distance", "dist")
+
+-- SETTINGS
+local setRows = makePage("SETTINGS")
+local rs1 = newRow(setRows, "Snowfall", 40)
+addToggle(rs1, function(on) snowOn = on end, true)
+local rs2 = newRow(setRows, "Snow amount", 62)
+addSlider(rs2, 1, 10, 5, function(v) snowWait = 0.6 / v end, true)
+local rs3 = newRow(setRows, "Menu key", 40)
+local keyLbl = label(rs3, showMobileUI and "LH button" or "RightShift", 13, Enum.Font.Gotham, GRAY)
+keyLbl.AnchorPoint = Vector2.new(1, 0) keyLbl.Position = UDim2.new(1, -12, 0, 10)
+keyLbl.Size = UDim2.fromOffset(120, 20) keyLbl.TextXAlignment = Enum.TextXAlignment.Right
+
+pages[1].Visible = true
+
+---------------------------------------------------------------- tab switching
+local function selectTab(i)
+	if i == current then return end
+	local oldIdx, old, new = current, pages[current], pages[i]
+	current = i
+
+	tween(indicator, 0.4, { Position = UDim2.fromOffset(0, (i - 1) * (TAB_H + TAB_GAP)) })
+	for j, t in ipairs(tabs) do
+		tween(t, 0.25, { TextColor3 = (j == i) and BLACK or INACTIVE })
+	end
+	tween(tabPads[i], 0.2, { PaddingLeft = UDim.new(0, 16) })
+
+	-- old page slides out, new page slides in
+	tween(old, 0.2, { GroupTransparency = 1, Position = UDim2.fromOffset(-16, 0) })
+	task.delay(0.22, function()
+		if current ~= oldIdx then old.Visible = false end
+	end)
+	new.Visible = true
+	new.Position = UDim2.fromOffset(16, 0)
+	new.GroupTransparency = 1
+	tween(new, 0.4, { GroupTransparency = 0, Position = UDim2.fromOffset(0, 0) })
+end
+
+for i, b in ipairs(tabs) do
+	b.Activated:Connect(function() selectTab(i) end)
+	b.MouseEnter:Connect(function()
+		if current ~= i then
+			tween(b, 0.2, { TextColor3 = WHITE })
+			tween(tabPads[i], 0.2, { PaddingLeft = UDim.new(0, 20) })
+		end
+	end)
+	b.MouseLeave:Connect(function()
+		if current ~= i then
+			tween(b, 0.2, { TextColor3 = INACTIVE })
+			tween(tabPads[i], 0.2, { PaddingLeft = UDim.new(0, 16) })
+		end
+	end)
+end
+
+---------------------------------------------------------------- input / drag
+local dragging, dragStart, startPos
+dragBar.InputBegan:Connect(function(i)
+	if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+		dragging, dragStart, startPos = true, i.Position, main.Position
+	end
+end)
+UIS.InputChanged:Connect(function(i)
+	if i.UserInputType ~= Enum.UserInputType.MouseMovement and i.UserInputType ~= Enum.UserInputType.Touch then return end
+	if dragging then
+		local d = i.Position - dragStart
+		main.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y)
+	end
+	if activeDrag then activeDrag(i.Position.X) end
+	if wheelDrag then wheelDrag(i.Position) end
+end)
+UIS.InputEnded:Connect(function(i)
+	if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+		dragging, activeDrag, wheelDrag = false, nil, nil
+	end
+end)
+
+---------------------------------------------------------------- mobile toggle button
+local toggleBtn = Instance.new("TextButton")
+toggleBtn.Name = "LHToggle"
+toggleBtn.AnchorPoint = Vector2.new(0.5, 0.5) toggleBtn.Position = UDim2.new(0, 38, 0.5, 0)
+toggleBtn.Size = UDim2.fromOffset(46, 46) toggleBtn.BackgroundColor3 = BLACK
+toggleBtn.Text = "LH" toggleBtn.TextColor3 = WHITE toggleBtn.Font = Enum.Font.GothamBlack toggleBtn.TextSize = 16
+toggleBtn.AutoButtonColor = false toggleBtn.ZIndex = 10
+toggleBtn.Visible = showMobileUI toggleBtn.Parent = gui
+corner(toggleBtn, 23)
+local toggleStroke = stroke(toggleBtn, 0.5) toggleStroke.Thickness = 1.5
+local btnScale = Instance.new("UIScale") btnScale.Parent = toggleBtn
+
+---------------------------------------------------------------- open / close animation
+local function setVisible(v)
+	visible = v
+	tween(toggleStroke, 0.3, { Transparency = v and 0 or 0.5 })
+	if v then
+		if not main.Visible then
+			main.GroupTransparency = 1
+		end
+		main.Visible = true
+		scale.Scale = fitScale() * 0.8
+		tween(scale, 0.55, { Scale = fitScale() }, Enum.EasingStyle.Back)
+		tween(main, 0.3, { GroupTransparency = 0 })
+
+		-- tab names fade in one after another
+		for i, t in ipairs(tabs) do
+			t.TextTransparency = 1
+			task.delay(0.06 * i, function()
+				if visible then tween(t, 0.4, { TextTransparency = 0 }) end
+			end)
+		end
+		-- current page rises in
+		local p = pages[current]
+		p.Position = UDim2.fromOffset(0, 14)
+		p.GroupTransparency = 1
+		task.delay(0.15, function()
+			if visible then tween(p, 0.45, { GroupTransparency = 0, Position = UDim2.fromOffset(0, 0) }) end
+		end)
+	else
+		tween(scale, 0.25, { Scale = fitScale() * 0.85 }, Enum.EasingStyle.Quint, Enum.EasingDirection.In)
+		tween(main, 0.25, { GroupTransparency = 1 }, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+		task.delay(0.28, function() if not visible then main.Visible = false end end)
+	end
+end
+
+toggleBtn.Activated:Connect(function()
+	if loading then return end
+	-- little press bounce on the button
+	tween(btnScale, 0.08, { Scale = 0.85 })
+	task.delay(0.08, function() tween(btnScale, 0.35, { Scale = 1 }, Enum.EasingStyle.Back) end)
+	setVisible(not visible)
+end)
+
+UIS.InputBegan:Connect(function(i, gp)
+	if not gp and not loading and i.KeyCode == Enum.KeyCode.RightShift then setVisible(not visible) end
+end)
+
+workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(function()
+	if visible then tween(scale, 0.2, { Scale = fitScale() }) end
+end)
+
+---------------------------------------------------------------- loading screen
+local LOAD_TIME = 3 -- seconds before the menu opens
+
+-- >>> PASTE YOUR LOGO'S IMAGE ID HERE (the number after rbxassetid://) <<<
+-- Upload the LuianHUB logo as an Image in Roblox (Creator Hub / Asset Manager), then paste the ID.
+local LOGO_ID = "rbxassetid://0"
+
+main.Visible = false
+visible = false
+
+local loader = Instance.new("ScreenGui")
+loader.Name = "LuianHUBLoader" loader.ResetOnSpawn = false loader.IgnoreGuiInset = true
+loader.DisplayOrder = 1000 loader.OnTopOfCoreBlur = true
+loader.Parent = player:WaitForChild("PlayerGui")
+
+-- small centered card (CanvasGroup clips the snow and logo to the rounded corners)
+local loadBg = Instance.new("CanvasGroup")
+loadBg.AnchorPoint = Vector2.new(0.5, 0.5) loadBg.Position = UDim2.fromScale(0.5, 0.5)
+loadBg.Size = UDim2.fromOffset(420, 240) loadBg.BackgroundColor3 = BLACK loadBg.BorderSizePixel = 0
+loadBg.Parent = loader
+corner(loadBg, 14) stroke(loadBg, 0.75)
+local loadScale = Instance.new("UIScale") loadScale.Scale = 0.85 loadScale.Parent = loadBg
+local function loaderFit()
+	return math.min(1, (workspace.CurrentCamera.ViewportSize.X * 0.92) / 420)
+end
+tween(loadScale, 0.5, { Scale = loaderFit() }, Enum.EasingStyle.Back)
+
+-- LuianHUB logo (wide 3:1 image, so the box is 3x wider than tall; Fit keeps it undistorted)
+local loadLogo = Instance.new("ImageLabel")
+loadLogo.Name = "Logo"
+loadLogo.AnchorPoint = Vector2.new(0.5, 0.5) loadLogo.Position = UDim2.new(0.5, 0, 0, 100)
+loadLogo.Size = UDim2.fromOffset(372, 124) loadLogo.BackgroundTransparency = 1
+loadLogo.Image = LOGO_ID loadLogo.ScaleType = Enum.ScaleType.Fit
+loadLogo.ImageTransparency = 1 loadLogo.ZIndex = 1 loadLogo.Parent = loadBg
+tween(loadLogo, 0.6, { ImageTransparency = 0 }, Enum.EasingStyle.Quad) -- fades in with the card
+
+local loadSnow = Instance.new("Frame") -- snow falls over the logo
+loadSnow.Size = UDim2.fromScale(1, 1) loadSnow.BackgroundTransparency = 1 loadSnow.ZIndex = 2 loadSnow.Parent = loadBg
+
+local loadTitle = label(loadBg, "Loading", 12, Enum.Font.GothamBold, GRAY)
+loadTitle.AnchorPoint = Vector2.new(0.5, 1) loadTitle.Position = UDim2.new(0.5, 0, 1, -42)
+loadTitle.Size = UDim2.fromOffset(200, 16) loadTitle.ZIndex = 3
+
+local loadTrack = Instance.new("Frame")
+loadTrack.AnchorPoint = Vector2.new(0.5, 1) loadTrack.Position = UDim2.new(0.5, 0, 1, -30)
+loadTrack.Size = UDim2.new(0.72, 0, 0, 5) loadTrack.BackgroundColor3 = Color3.fromRGB(45, 45, 45)
+loadTrack.BorderSizePixel = 0 loadTrack.ZIndex = 3 loadTrack.Parent = loadBg
+corner(loadTrack, 3)
+local loadFill = Instance.new("Frame")
+loadFill.Size = UDim2.fromScale(0, 1) loadFill.BackgroundColor3 = WHITE loadFill.BorderSizePixel = 0
+loadFill.ZIndex = 4 loadFill.Parent = loadTrack
+corner(loadFill, 3)
+
+local loadPct = label(loadBg, "0%", 12, Enum.Font.GothamBold, GRAY)
+loadPct.AnchorPoint = Vector2.new(0.5, 1) loadPct.Position = UDim2.new(0.5, 0, 1, -8)
+loadPct.Size = UDim2.fromOffset(100, 16) loadPct.ZIndex = 3
+
+-- snowdrop animation (same effect as before, now inside the card)
+task.spawn(function()
+	local rng = Random.new()
+	while loadBg.Parent do
+		local s = rng:NextInteger(2, 6)
+		local f = Instance.new("Frame")
+		f.Size = UDim2.fromOffset(s, s) f.BackgroundColor3 = WHITE f.BorderSizePixel = 0
+		f.BackgroundTransparency = rng:NextNumber(0.15, 0.7) f.ZIndex = 2
+		local x = rng:NextNumber()
+		f.Position = UDim2.new(x, 0, 0, -10) f.Parent = loadSnow corner(f, s)
+		local tw = TweenService:Create(f, TweenInfo.new(rng:NextNumber(3, 6), Enum.EasingStyle.Linear),
+			{ Position = UDim2.new(x + rng:NextNumber(-0.06, 0.06), 0, 1, 10) })
+		tw.Completed:Once(function() f:Destroy() end)
+		tw:Play()
+		task.wait(0.04)
+	end
+end)
+
+-- progress bar + animated dots, then fade out and open the menu
+task.spawn(function()
+	local start = os.clock()
+	while true do
+		local t = math.clamp((os.clock() - start) / LOAD_TIME, 0, 1)
+		local p = t * t * (3 - 2 * t) -- smooth start and end
+		loadFill.Size = UDim2.fromScale(p, 1)
+		loadPct.Text = math.floor(p * 100 + 0.5) .. "%"
+		loadTitle.Text = "Loading" .. string.rep(".", math.floor((os.clock() - start) * 3) % 4)
+		if t >= 1 then break end
+		RunService.RenderStepped:Wait()
+	end
+	loading = false
+	setVisible(true) -- menu rises in while the card fades away
+	tween(loadBg, 0.6, { GroupTransparency = 1 }, Enum.EasingStyle.Quad)
+	tween(loadScale, 0.6, { Scale = loaderFit() * 1.05 }, Enum.EasingStyle.Quad)
+	task.wait(0.7)
+	loader:Destroy()
+end)
+
+---------------------------------------------------------------- snowfall
+task.spawn(function()
+	local rng = Random.new()
+	while gui.Parent do
+		if visible and snowOn then
+			local s = rng:NextInteger(2, 5)
+			local f = Instance.new("Frame")
+			f.Size = UDim2.fromOffset(s, s) f.BackgroundColor3 = WHITE f.BorderSizePixel = 0
+			f.BackgroundTransparency = rng:NextNumber(0.2, 0.7)
+			local x = rng:NextNumber()
+			f.Position = UDim2.new(x, 0, 0, -8) f.Parent = snow corner(f, s)
+			local tw = TweenService:Create(f, TweenInfo.new(rng:NextNumber(4, 8), Enum.EasingStyle.Linear),
+				{ Position = UDim2.new(x + rng:NextNumber(-0.08, 0.08), 0, 1, 8) })
+			tw.Completed:Once(function() f:Destroy() end)
+			tw:Play()
+		end
+		task.wait(snowWait)
+	end
+end)
