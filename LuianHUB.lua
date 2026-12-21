@@ -4,13 +4,14 @@
 	PC:     RightShift toggles the menu
 	Mobile: tap the round "LH" button to open/close the menu
 	Tabs:   AIM | CHARACTER | ESP | SETTINGS
-	AIM:    toggle Aimbot, then switch on "FOV circle" in the dropdown
-	        (Visual Check, Team Check, circle size + color)
+	AIM:    toggle Aimbot (it locks on by itself). The dropdown has:
+	        FOV circle (optional: limits the lock to the circle), Visual Check, Team Check,
+	        Aim spot (Head / Torso), circle size + color
 	CHARACTER: WalkSpeed (10-300), Fly (10-100, on-screen up/down buttons), Noclip,
 	        Ragebot (flicks behind the nearest player within 450 studs, looks at their head, jumps back, repeats)
 	ESP:    2D Box, Skeleton, Name, Distance (each with its own color wheel)
 	The menu draws on top of the game's own interface (high DisplayOrder).
-	ESP and aimbot only work on players within MAX_DISTANCE studs (450).
+	ESP and aimbot work on players AND bots (any NPC model with a Humanoid) within MAX_DISTANCE studs (450).
 	On start a small black loading card (LuianHUB logo + snow + progress bar) shows for LOAD_TIME seconds, then the menu opens.
 	Set LOGO_ID (in the loading screen section) to your uploaded logo's Image ID.
 ]]
@@ -33,7 +34,7 @@ local ROW = Color3.fromRGB(16, 16, 16)
 local GRAY = Color3.fromRGB(120, 120, 120)
 local INACTIVE = Color3.fromRGB(150, 150, 150)
 
-local WIN_W, WIN_H = 560, 420
+local WIN_W, WIN_H = 560, 440
 local SIDE_W = 160
 local TAB_NAMES = { "AIM", "CHARACTER", "ESP", "SETTINGS" }
 local TAB_H, TAB_GAP = 36, 6
@@ -442,6 +443,44 @@ RunService.Stepped:Connect(function()
 	end
 end)
 
+---------------------------------------------------------------- targets (players + bots/NPCs)
+-- every model that has a Humanoid is tracked here; getTargets() sorts them into players and bots
+local humModels = {}
+
+local function trackHumanoid(inst)
+	if inst:IsA("Humanoid") and inst.Parent and inst.Parent:IsA("Model") then
+		humModels[inst.Parent] = true
+	end
+end
+for _, d in ipairs(workspace:GetDescendants()) do trackHumanoid(d) end
+workspace.DescendantAdded:Connect(trackHumanoid)
+
+local function findRoot(model, hum)
+	local root = model:FindFirstChild("HumanoidRootPart") or hum.RootPart or model.PrimaryPart
+		or model:FindFirstChild("Torso") or model:FindFirstChild("UpperTorso") or model:FindFirstChild("Head")
+	if root and root:IsA("BasePart") then return root end
+	return nil
+end
+
+-- returns a list of { model, hum, root, plr (nil for bots), name } for everything that can be targeted
+local function getTargets()
+	local list = {}
+	local myChar = player.Character
+	for model in pairs(humModels) do
+		local hum = model.Parent and model:FindFirstChildOfClass("Humanoid")
+		if not hum or not model:IsDescendantOf(workspace) then
+			humModels[model] = nil -- gone, forget it
+		elseif model ~= myChar then
+			local root = findRoot(model, hum)
+			if root then
+				local plr = Players:GetPlayerFromCharacter(model)
+				table.insert(list, { model = model, hum = hum, root = root, plr = plr, name = plr and plr.Name or model.Name })
+			end
+		end
+	end
+	return list
+end
+
 ---------------------------------------------------------------- features: esp (2D box, skeleton, name, distance)
 local espOn = { box = false, skel = false, name = false, dist = false }
 local espColor = { box = WHITE, skel = WHITE, name = WHITE, dist = Color3.fromRGB(200, 200, 200) }
@@ -463,12 +502,12 @@ local R6_BONES = {
 	{"Torso","Left Leg"}, {"Torso","Right Leg"},
 }
 
-local function makeEsp(plr)
+local function makeEsp(key, nameText)
 	local box = Instance.new("Frame")
 	box.BackgroundTransparency = 1 box.BorderSizePixel = 0 box.Visible = false box.Parent = espLayer
 	local boxStroke = stroke(box, 0) boxStroke.Thickness = 1.5
 
-	local nameLbl = label(espLayer, plr.Name, 12, Enum.Font.GothamBold)
+	local nameLbl = label(espLayer, nameText, 12, Enum.Font.GothamBold)
 	nameLbl.AnchorPoint = Vector2.new(0.5, 1) nameLbl.Size = UDim2.fromOffset(140, 14)
 	nameLbl.TextStrokeTransparency = 0.4 nameLbl.Visible = false
 
@@ -484,8 +523,8 @@ local function makeEsp(plr)
 		bones[i] = f
 	end
 
-	esp[plr] = { box = box, boxStroke = boxStroke, name = nameLbl, dist = distLbl, bones = bones }
-	return esp[plr]
+	esp[key] = { box = box, boxStroke = boxStroke, name = nameLbl, dist = distLbl, bones = bones }
+	return esp[key]
 end
 
 local function hideBones(e, from)
@@ -495,13 +534,13 @@ local function hideEsp(e)
 	e.box.Visible = false e.name.Visible = false e.dist.Visible = false hideBones(e, 1)
 end
 
-Players.PlayerRemoving:Connect(function(plr)
-	local e = esp[plr]
+local function destroyEsp(key)
+	local e = esp[key]
 	if not e then return end
 	e.box:Destroy() e.name:Destroy() e.dist:Destroy()
 	for _, b in ipairs(e.bones) do b:Destroy() end
-	esp[plr] = nil
-end)
+	esp[key] = nil
+end
 
 RunService.RenderStepped:Connect(function()
 	local cam = workspace.CurrentCamera
@@ -509,12 +548,11 @@ RunService.RenderStepped:Connect(function()
 	local myRoot = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
 	local origin = myRoot and myRoot.Position or cam.CFrame.Position
 
-	for _, plr in ipairs(Players:GetPlayers()) do
-		if plr == player then continue end
-		local e = esp[plr] or makeEsp(plr)
-		local char = plr.Character
-		local hum = char and char:FindFirstChildOfClass("Humanoid")
-		local hrp = char and char:FindFirstChild("HumanoidRootPart")
+	local seen = {}
+	for _, t in ipairs(getTargets()) do
+		local char, hum, hrp = t.model, t.hum, t.root
+		local e = esp[char] or makeEsp(char, t.name)
+		seen[char] = true
 
 		local center, onScreen
 		if anyOn and hum and hrp and hum.Health > 0
@@ -589,6 +627,11 @@ RunService.RenderStepped:Connect(function()
 			end
 		end
 	end
+
+	-- remove ESP for anything that no longer exists (left the game, respawned, bot deleted)
+	for key in pairs(esp) do
+		if not seen[key] then destroyEsp(key) end
+	end
 end)
 
 ---------------------------------------------------------------- features: aimbot (FOV circle)
@@ -630,23 +673,31 @@ rayParams.FilterType = Enum.RaycastFilterType.Exclude
 rayParams.IgnoreWater = true
 rayParams.RespectCanCollide = true -- non-solid stuff (hats, decor) doesn't block the check
 
--- returns the part to aim at (body first, then head), or nil if the player is hidden behind something
-local function visiblePart(char, hrp, origin)
-	local head = char:FindFirstChild("Head")
-	for _, part in ipairs({ hrp, head }) do
-		if part then
-			local result = workspace:Raycast(origin, part.Position - origin, rayParams)
-			if not result or result.Instance:IsDescendantOf(char) then
-				return part
-			end
-		end
+local aimSpot = "Head" -- "Head" or "Torso" (changed by the Aim spot buttons)
+
+-- the body part the aimbot locks onto
+local function getAimPart(char, hrp)
+	if aimSpot == "Head" then
+		return char:FindFirstChild("Head") or hrp
 	end
-	return nil
+	return char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso") or hrp -- R15 / R6
+end
+
+-- true if nothing solid is between the camera and the part
+local function isVisible(char, part, origin)
+	local result = workspace:Raycast(origin, part.Position - origin, rayParams)
+	return not result or result.Instance:IsDescendantOf(char)
 end
 
 -- runs just after the default camera script, so the camera snaps to the target every frame
+-- Aimbot ON = it locks. The FOV circle is optional: with it on, only targets inside the circle count;
+-- with it off, the player closest to your crosshair anywhere on screen (within MAX_DISTANCE) is locked.
 RunService:BindToRenderStep("LuianAimAssist", Enum.RenderPriority.Camera.Value + 1, function()
-	if not fovShown then return end
+	if not aimOn then
+		locked = false
+		return
+	end
+	local useFov = fovOn
 	local cam = workspace.CurrentCamera
 	local vs = cam.ViewportSize
 	local screenCenter = Vector2.new(vs.X / 2, vs.Y / 2)
@@ -658,21 +709,17 @@ RunService:BindToRenderStep("LuianAimAssist", Enum.RenderPriority.Camera.Value +
 	end
 
 	local best, bestDist
-	for _, plr in ipairs(Players:GetPlayers()) do
-		if plr ~= player and not (teamCheckOn and player.Team and plr.Team == player.Team) then
-			local char = plr.Character
-			local hum = char and char:FindFirstChildOfClass("Humanoid")
-			local hrp = char and char:FindFirstChild("HumanoidRootPart")
+	for _, t in ipairs(getTargets()) do
+		local plr = t.plr -- nil for bots (Team Check only applies to players)
+		if not (plr and teamCheckOn and player.Team and plr.Team == player.Team) then
+			local char, hum, hrp = t.model, t.hum, t.root
 			if hum and hrp and hum.Health > 0 and (hrp.Position - origin).Magnitude <= MAX_DISTANCE then
-				local p, onScreen = cam:WorldToViewportPoint(hrp.Position)
+				local aimPart = getAimPart(char, hrp)
+				local p, onScreen = cam:WorldToViewportPoint(aimPart.Position)
 				if onScreen then
 					local d = (Vector2.new(p.X, p.Y) - screenCenter).Magnitude
-					if d <= FOV_RADIUS and (not bestDist or d < bestDist) then
-						local aimPart = hrp
-						if visCheckOn then
-							aimPart = visiblePart(char, hrp, cam.CFrame.Position)
-						end
-						if aimPart then
+					if (not useFov or d <= FOV_RADIUS) and (not bestDist or d < bestDist) then
+						if not visCheckOn or isVisible(char, aimPart, cam.CFrame.Position) then
 							best, bestDist = aimPart, d
 						end
 					end
@@ -684,7 +731,9 @@ RunService:BindToRenderStep("LuianAimAssist", Enum.RenderPriority.Camera.Value +
 	local isLocked = best ~= nil
 	if isLocked ~= locked then
 		locked = isLocked
-		tween(fovStroke, 0.12, { Transparency = locked and 0 or 0.35 })
+		if fovShown then -- the circle brightens while locked (only if it is showing)
+			tween(fovStroke, 0.12, { Transparency = locked and 0 or 0.35 })
+		end
 	end
 	if best then
 		cam.CFrame = CFrame.lookAt(cam.CFrame.Position, best.Position)
@@ -774,12 +823,12 @@ end)
 ---------------------------------------------------------------- pages
 -- AIM (Aimbot toggle with an "FOV circle" dropdown: toggle + visual check + team check + size + color)
 local aimRows = makePage("AIM")
-local AIM_CLOSED, AIM_OPEN = 40, 336
+local AIM_CLOSED, AIM_OPEN = 40, 360
 local aimRow = newRow(aimRows, "Aimbot", AIM_CLOSED, true)
 local GREY_TXT = Color3.fromRGB(200, 200, 200)
 
 local subGroup = Instance.new("CanvasGroup")
-subGroup.Position = UDim2.fromOffset(0, 44) subGroup.Size = UDim2.new(1, 0, 0, 292)
+subGroup.Position = UDim2.fromOffset(0, 44) subGroup.Size = UDim2.new(1, 0, 0, 316)
 subGroup.BackgroundTransparency = 1 subGroup.GroupTransparency = 1 subGroup.Parent = aimRow
 local sep = Instance.new("Frame")
 sep.Position = UDim2.fromOffset(12, 0) sep.Size = UDim2.new(1, -24, 0, 1)
@@ -791,7 +840,7 @@ addToggle(subGroup, function(on) fovOn = on refreshFov() end)
 
 -- Visual Check (only lock onto players you can actually see)
 local visRow = Instance.new("Frame")
-visRow.Position = UDim2.fromOffset(0, 40) visRow.Size = UDim2.new(1, 0, 0, 40)
+visRow.Position = UDim2.fromOffset(0, 36) visRow.Size = UDim2.new(1, 0, 0, 36)
 visRow.BackgroundTransparency = 1 visRow.Parent = subGroup
 local visLbl = label(visRow, "Visual Check", 13, Enum.Font.Gotham, GREY_TXT)
 visLbl.Position = UDim2.fromOffset(24, 10) visLbl.Size = UDim2.fromOffset(140, 20)
@@ -800,16 +849,45 @@ addToggle(visRow, function(on) visCheckOn = on end)
 
 -- Team Check (only lock onto players on the opposite team)
 local teamRow = Instance.new("Frame")
-teamRow.Position = UDim2.fromOffset(0, 80) teamRow.Size = UDim2.new(1, 0, 0, 40)
+teamRow.Position = UDim2.fromOffset(0, 72) teamRow.Size = UDim2.new(1, 0, 0, 36)
 teamRow.BackgroundTransparency = 1 teamRow.Parent = subGroup
 local teamLbl = label(teamRow, "Team Check", 13, Enum.Font.Gotham, GREY_TXT)
 teamLbl.Position = UDim2.fromOffset(24, 10) teamLbl.Size = UDim2.fromOffset(140, 20)
 teamLbl.TextXAlignment = Enum.TextXAlignment.Left
 addToggle(teamRow, function(on) teamCheckOn = on end)
 
+-- Aim spot (where the aimbot locks: Head or Torso)
+local spotRow = Instance.new("Frame")
+spotRow.Position = UDim2.fromOffset(0, 108) spotRow.Size = UDim2.new(1, 0, 0, 36)
+spotRow.BackgroundTransparency = 1 spotRow.Parent = subGroup
+local spotLbl = label(spotRow, "Aim spot", 13, Enum.Font.Gotham, GREY_TXT)
+spotLbl.Position = UDim2.fromOffset(24, 10) spotLbl.Size = UDim2.fromOffset(140, 20)
+spotLbl.TextXAlignment = Enum.TextXAlignment.Left
+
+local spotBtns = {}
+local function setSpot(name)
+	aimSpot = name
+	for n, b in pairs(spotBtns) do
+		local sel = (n == name)
+		tween(b, 0.2, { BackgroundColor3 = sel and WHITE or Color3.fromRGB(40, 40, 40), TextColor3 = sel and BLACK or INACTIVE })
+	end
+end
+local function spotButton(name, xOff)
+	local b = Instance.new("TextButton")
+	b.AnchorPoint = Vector2.new(1, 0) b.Position = UDim2.new(1, xOff, 0, 9) b.Size = UDim2.fromOffset(58, 22)
+	b.BackgroundColor3 = Color3.fromRGB(40, 40, 40) b.AutoButtonColor = false b.Text = name
+	b.Font = Enum.Font.GothamBold b.TextSize = 12 b.TextColor3 = INACTIVE b.Parent = spotRow
+	corner(b, 6) stroke(b, 0.6)
+	b.Activated:Connect(function() setSpot(name) end)
+	spotBtns[name] = b
+end
+spotButton("Torso", -12)
+spotButton("Head", -76)
+setSpot("Head")
+
 -- circle size (10-150)
 local sizeRow = Instance.new("Frame")
-sizeRow.Position = UDim2.fromOffset(0, 120) sizeRow.Size = UDim2.new(1, 0, 0, 62)
+sizeRow.Position = UDim2.fromOffset(0, 144) sizeRow.Size = UDim2.new(1, 0, 0, 62)
 sizeRow.BackgroundTransparency = 1 sizeRow.Parent = subGroup
 local sizeLbl = label(sizeRow, "Circle size", 13, Enum.Font.Gotham, GREY_TXT)
 sizeLbl.Position = UDim2.fromOffset(24, 10) sizeLbl.Size = UDim2.fromOffset(140, 20)
@@ -824,7 +902,7 @@ local fovHue, fovSat, fovVal = 0, 0, 1 -- starts white
 local WHEEL, SEGMENTS = 76, 90
 
 local colorRow = Instance.new("Frame")
-colorRow.Position = UDim2.fromOffset(0, 182) colorRow.Size = UDim2.new(1, 0, 0, 110)
+colorRow.Position = UDim2.fromOffset(0, 206) colorRow.Size = UDim2.new(1, 0, 0, 110)
 colorRow.BackgroundTransparency = 1 colorRow.Parent = subGroup
 local colorLbl = label(colorRow, "Circle color", 13, Enum.Font.Gotham, GREY_TXT)
 colorLbl.Position = UDim2.fromOffset(24, 4) colorLbl.Size = UDim2.fromOffset(140, 20)
@@ -1105,7 +1183,7 @@ local LOAD_TIME = 3 -- seconds before the menu opens
 
 -- >>> PASTE YOUR LOGO'S IMAGE ID HERE (the number after rbxassetid://) <<<
 -- Upload the LuianHUB logo as an Image in Roblox (Creator Hub / Asset Manager), then paste the ID.
-local LOGO_ID = "rbxassetid://0"
+local LOGO_ID = "rbxassetid://122034740264518"
 
 main.Visible = false
 visible = false
@@ -1135,6 +1213,25 @@ loadLogo.Size = UDim2.fromOffset(372, 124) loadLogo.BackgroundTransparency = 1
 loadLogo.Image = LOGO_ID loadLogo.ScaleType = Enum.ScaleType.Fit
 loadLogo.ImageTransparency = 1 loadLogo.ZIndex = 1 loadLogo.Parent = loadBg
 tween(loadLogo, 0.6, { ImageTransparency = 0 }, Enum.EasingStyle.Quad) -- fades in with the card
+
+-- text fallback, shown only if the logo image fails to load
+local logoFallback = label(loadBg, "LuianHUB", 38, Enum.Font.GothamBlack)
+logoFallback.AnchorPoint = Vector2.new(0.5, 0.5) logoFallback.Position = UDim2.new(0.5, 0, 0, 100)
+logoFallback.Size = UDim2.fromOffset(372, 60) logoFallback.ZIndex = 1 logoFallback.Visible = false
+
+-- checks the logo and reports in the Output window (View > Output in Studio, or F9 in game)
+task.spawn(function()
+	game:GetService("ContentProvider"):PreloadAsync({ loadLogo }, function(id, status)
+		if status == Enum.AssetFetchStatus.Success then
+			print("[LuianHUB] logo loaded OK:", id)
+		else
+			warn("[LuianHUB] logo FAILED to load (" .. tostring(status) .. "): " .. tostring(id)
+				.. " -- usually a Decal ID instead of an Image ID, or the image is still in moderation")
+			loadLogo.Visible = false
+			logoFallback.Visible = true
+		end
+	end)
+end)
 
 local loadSnow = Instance.new("Frame") -- snow falls over the logo
 loadSnow.Size = UDim2.fromScale(1, 1) loadSnow.BackgroundTransparency = 1 loadSnow.ZIndex = 2 loadSnow.Parent = loadBg
