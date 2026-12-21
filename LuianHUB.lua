@@ -46,6 +46,9 @@ local snowOn, snowWait = true, 0.12
 
 local MAX_DISTANCE = 450 -- ESP and aimbot ignore players farther than this (studs)
 
+-- every saveable setting registers itself here: cfgItems[key] = { kind, get, set } (used by the Configs section)
+local cfgItems = {}
+
 ---------------------------------------------------------------- helpers
 local function tween(obj, t, props, style, dir)
 	TweenService:Create(obj, TweenInfo.new(t, style or Enum.EasingStyle.Quint, dir or Enum.EasingDirection.Out), props):Play()
@@ -169,7 +172,7 @@ local function newRow(parent, name, height, asGroup)
 	return row
 end
 
-local function addToggle(row, callback, default)
+local function addToggle(row, callback, default, key)
 	local btn = Instance.new("TextButton")
 	btn.AnchorPoint = Vector2.new(1, 0) btn.Position = UDim2.new(1, -12, 0, 10) btn.Size = UDim2.fromOffset(40, 20)
 	btn.BackgroundColor3 = Color3.fromRGB(40, 40, 40) btn.Text = "" btn.AutoButtonColor = false btn.Parent = row
@@ -181,17 +184,22 @@ local function addToggle(row, callback, default)
 	if on then
 		btn.BackgroundColor3 = WHITE knob.Position = UDim2.fromOffset(23, 3) knob.BackgroundColor3 = BLACK
 	end
-	btn.MouseButton1Click:Connect(function()
-		on = not on
+	local function set(v)
+		if v == on then return end
+		on = v
 		tween(knob, 0.25, { Position = on and UDim2.fromOffset(23, 3) or UDim2.fromOffset(3, 3), BackgroundColor3 = on and BLACK or GRAY })
 		tween(btn, 0.25, { BackgroundColor3 = on and WHITE or Color3.fromRGB(40, 40, 40) })
 		callback(on)
-	end)
+	end
+	btn.MouseButton1Click:Connect(function() set(not on) end)
+	local handle = { kind = "bool", get = function() return on end, set = set }
+	if key then cfgItems[key] = handle end
+	return handle
 end
 
 local activeDrag -- slider drag (gets the mouse X)
 local wheelDrag  -- color wheel drag (gets the input position)
-local function addSlider(row, min, max, default, callback, noToggle)
+local function addSlider(row, min, max, default, callback, noToggle, key)
 	local val = label(row, tostring(default), 13, Enum.Font.GothamBold)
 	val.AnchorPoint = Vector2.new(1, 0) val.Position = UDim2.new(1, noToggle and -12 or -62, 0, 10) val.Size = UDim2.fromOffset(50, 20)
 	val.TextXAlignment = Enum.TextXAlignment.Right
@@ -204,6 +212,7 @@ local function addSlider(row, min, max, default, callback, noToggle)
 	knob.AnchorPoint = Vector2.new(0.5, 0.5) knob.Size = UDim2.fromOffset(14, 14) knob.BackgroundColor3 = WHITE
 	knob.Parent = bar corner(knob, 7)
 
+	local value = default
 	local function setRel(rel, animate)
 		rel = math.clamp(rel, 0, 1)
 		local v = math.floor(min + (max - min) * rel + 0.5)
@@ -213,7 +222,7 @@ local function addSlider(row, min, max, default, callback, noToggle)
 		else
 			fill.Size = p.Size knob.Position = UDim2.new(rel, 0, 0.5, 0)
 		end
-		val.Text = tostring(v) callback(v)
+		value = v val.Text = tostring(v) callback(v)
 	end
 	setRel((default - min) / (max - min))
 
@@ -225,13 +234,20 @@ local function addSlider(row, min, max, default, callback, noToggle)
 			activeDrag = fromX fromX(i.Position.X)
 		end
 	end)
+	local handle = {
+		kind = "number",
+		get = function() return value end,
+		set = function(v) setRel((v - min) / (max - min), true) end,
+	}
+	if key then cfgItems[key] = handle end
+	return handle
 end
 
 -- swatch + dropdown color wheel for a row (row must be a CanvasGroup: newRow(..., true))
 local ESP_CLOSED, ESP_OPEN = 40, 124
 local pickers = {}
 
-local function addColorDropdown(row, default, callback)
+local function addColorDropdown(row, default, callback, key)
 	local hue, sat, val = default:ToHSV()
 	local isOpen = false
 	local WHEEL, SEGMENTS = 64, 60
@@ -297,7 +313,7 @@ local function addColorDropdown(row, default, callback)
 	local brightLbl = label(brightRow, "Brightness", 12, Enum.Font.Gotham, GRAY)
 	brightLbl.Position = UDim2.fromOffset(12, 10) brightLbl.Size = UDim2.fromOffset(100, 20)
 	brightLbl.TextXAlignment = Enum.TextXAlignment.Left
-	addSlider(brightRow, 0, 100, math.floor(val * 100 + 0.5), function(v) val = v / 100 applyColor() end, true)
+	local brightSlider = addSlider(brightRow, 0, 100, math.floor(val * 100 + 0.5), function(v) val = v / 100 applyColor() end, true)
 
 	local function pickWheel(pos)
 		local inset = GuiService:GetGuiInset()
@@ -332,6 +348,19 @@ local function addColorDropdown(row, default, callback)
 	end
 	table.insert(pickers, { close = function() setOpen(false) end })
 	sw.Activated:Connect(function() setOpen(not isOpen) end)
+
+	local handle = {
+		kind = "color",
+		get = function() return Color3.fromHSV(hue, sat, val) end,
+		set = function(c)
+			hue, sat, val = c:ToHSV()
+			placeKnob()
+			brightSlider.set(math.floor(val * 100 + 0.5))
+			applyColor()
+		end,
+	}
+	if key then cfgItems[key] = handle end
+	return handle
 end
 
 ---------------------------------------------------------------- features: character
@@ -836,7 +865,7 @@ sep.BackgroundColor3 = WHITE sep.BackgroundTransparency = 0.9 sep.BorderSizePixe
 local subLbl = label(subGroup, "FOV circle", 13, Enum.Font.Gotham, GREY_TXT)
 subLbl.Position = UDim2.fromOffset(24, 10) subLbl.Size = UDim2.fromOffset(140, 20)
 subLbl.TextXAlignment = Enum.TextXAlignment.Left
-addToggle(subGroup, function(on) fovOn = on refreshFov() end)
+addToggle(subGroup, function(on) fovOn = on refreshFov() end, false, "fovCircle")
 
 -- Visual Check (only lock onto players you can actually see)
 local visRow = Instance.new("Frame")
@@ -845,7 +874,7 @@ visRow.BackgroundTransparency = 1 visRow.Parent = subGroup
 local visLbl = label(visRow, "Visual Check", 13, Enum.Font.Gotham, GREY_TXT)
 visLbl.Position = UDim2.fromOffset(24, 10) visLbl.Size = UDim2.fromOffset(140, 20)
 visLbl.TextXAlignment = Enum.TextXAlignment.Left
-addToggle(visRow, function(on) visCheckOn = on end)
+addToggle(visRow, function(on) visCheckOn = on end, false, "visCheck")
 
 -- Team Check (only lock onto players on the opposite team)
 local teamRow = Instance.new("Frame")
@@ -854,7 +883,7 @@ teamRow.BackgroundTransparency = 1 teamRow.Parent = subGroup
 local teamLbl = label(teamRow, "Team Check", 13, Enum.Font.Gotham, GREY_TXT)
 teamLbl.Position = UDim2.fromOffset(24, 10) teamLbl.Size = UDim2.fromOffset(140, 20)
 teamLbl.TextXAlignment = Enum.TextXAlignment.Left
-addToggle(teamRow, function(on) teamCheckOn = on end)
+addToggle(teamRow, function(on) teamCheckOn = on end, false, "teamCheck")
 
 -- Aim spot (where the aimbot locks: Head or Torso)
 local spotRow = Instance.new("Frame")
@@ -884,6 +913,11 @@ end
 spotButton("Torso", -12)
 spotButton("Head", -76)
 setSpot("Head")
+cfgItems.aimSpot = {
+	kind = "string",
+	get = function() return aimSpot end,
+	set = function(n) if spotBtns[n] then setSpot(n) end end,
+}
 
 -- circle size (10-150)
 local sizeRow = Instance.new("Frame")
@@ -895,7 +929,7 @@ sizeLbl.TextXAlignment = Enum.TextXAlignment.Left
 addSlider(sizeRow, 10, 150, FOV_RADIUS, function(v)
 	FOV_RADIUS = v
 	fovCircle.Size = UDim2.fromOffset(v * 2, v * 2)
-end, true)
+end, true, "fovSize")
 
 -- circle color (wheel + brightness)
 local fovHue, fovSat, fovVal = 0, 0, 1 -- starts white
@@ -961,7 +995,7 @@ brightRow.BackgroundTransparency = 1 brightRow.Parent = colorRow
 local brightLbl = label(brightRow, "Brightness", 12, Enum.Font.Gotham, GRAY)
 brightLbl.Position = UDim2.fromOffset(12, 10) brightLbl.Size = UDim2.fromOffset(100, 20)
 brightLbl.TextXAlignment = Enum.TextXAlignment.Left
-addSlider(brightRow, 0, 100, 100, function(v) fovVal = v / 100 applyColor() end, true)
+local fovBright = addSlider(brightRow, 0, 100, 100, function(v) fovVal = v / 100 applyColor() end, true)
 
 local function pickWheel(pos)
 	local inset = GuiService:GetGuiInset()
@@ -985,6 +1019,18 @@ wheelHit.InputBegan:Connect(function(i)
 	end
 end)
 
+cfgItems.fovColor = {
+	kind = "color",
+	get = function() return Color3.fromHSV(fovHue, fovSat, fovVal) end,
+	set = function(c)
+		fovHue, fovSat, fovVal = c:ToHSV()
+		local a = fovHue * 2 * math.pi
+		wheelKnob.Position = UDim2.fromScale(0.5 + math.cos(a) * fovSat / 2, 0.5 + math.sin(a) * fovSat / 2)
+		fovBright.set(math.floor(fovVal * 100 + 0.5))
+		applyColor()
+	end,
+}
+
 local aimOpen = false
 local function setAimDropdown(open)
 	if open == aimOpen then return end
@@ -1001,7 +1047,7 @@ addToggle(aimRow, function(on)
 	aimOn = on
 	setAimDropdown(on)
 	refreshFov()
-end)
+end, false, "aimbot")
 
 -- CHARACTER
 local charRows = makePage("CHARACTER")
@@ -1009,17 +1055,17 @@ local rc1 = newRow(charRows, "WalkSpeed", 62)
 addToggle(rc1, function(on)
 	wsOn = on
 	if not on then local _, h = getChar() if h then h.WalkSpeed = DEFAULT_WALKSPEED end end
-end)
-addSlider(rc1, 10, 300, wsValue, function(v) wsValue = v end)
+end, false, "walkSpeedOn")
+addSlider(rc1, 10, 300, wsValue, function(v) wsValue = v end, false, "walkSpeed")
 local rc2 = newRow(charRows, "Fly", 62)
 addToggle(rc2, function(on)
 	flyOn = on
 	flyPad.Visible = on
 	if not on then stopFly() end
-end)
-addSlider(rc2, 10, 100, flySpeed, function(v) flySpeed = v end)
+end, false, "fly")
+addSlider(rc2, 10, 100, flySpeed, function(v) flySpeed = v end, false, "flySpeed")
 local rc3 = newRow(charRows, "Noclip", 40)
-addToggle(rc3, setNoclip)
+addToggle(rc3, setNoclip, false, "noclip")
 local rc4 = newRow(charRows, "Ragebot", 40)
 addToggle(rc4, function(on)
 	rageOn = on
@@ -1028,14 +1074,14 @@ addToggle(rc4, function(on)
 		rageReturn(h) -- if we're mid-flick, go back to the last location
 		rageNext = 0
 	end
-end)
+end, false, "ragebot")
 
 -- ESP
 local espRows = makePage("ESP")
 local function espRow(name, key)
 	local r = newRow(espRows, name, ESP_CLOSED, true)
-	addColorDropdown(r, espColor[key], function(c) espColor[key] = c end)
-	addToggle(r, function(on) espOn[key] = on end)
+	addColorDropdown(r, espColor[key], function(c) espColor[key] = c end, "esp_" .. key .. "_color")
+	addToggle(r, function(on) espOn[key] = on end, false, "esp_" .. key)
 end
 espRow("2D Box", "box")
 espRow("Skeleton", "skel")
@@ -1045,13 +1091,273 @@ espRow("Distance", "dist")
 -- SETTINGS
 local setRows = makePage("SETTINGS")
 local rs1 = newRow(setRows, "Snowfall", 40)
-addToggle(rs1, function(on) snowOn = on end, true)
+addToggle(rs1, function(on) snowOn = on end, true, "snowfall")
 local rs2 = newRow(setRows, "Snow amount", 62)
-addSlider(rs2, 1, 10, 5, function(v) snowWait = 0.6 / v end, true)
+addSlider(rs2, 1, 10, 5, function(v) snowWait = 0.6 / v end, true, "snowAmount")
 local rs3 = newRow(setRows, "Menu key", 40)
 local keyLbl = label(rs3, showMobileUI and "LH button" or "RightShift", 13, Enum.Font.Gotham, GRAY)
 keyLbl.AnchorPoint = Vector2.new(1, 0) keyLbl.Position = UDim2.new(1, -12, 0, 10)
 keyLbl.Size = UDim2.fromOffset(120, 20) keyLbl.TextXAlignment = Enum.TextXAlignment.Right
+
+---------------------------------------------------------------- configs (save / load / save as autoload / list)
+do
+	local HttpService = game:GetService("HttpService")
+	local FOLDER = "LuianHUB"
+	local AUTO_FILE = FOLDER .. "/_autoload.txt"
+	local EXPECT = { bool = "boolean", number = "number", color = "string", string = "string" }
+
+	-- Files are only used if this environment provides file functions (writefile / readfile / ...).
+	-- In a plain Roblox LocalScript there is no disk access, so configs then live in memory until you leave the game.
+	local disk = type(writefile) == "function" and type(readfile) == "function" and type(isfile) == "function"
+		and type(listfiles) == "function" and type(makefolder) == "function" and type(isfolder) == "function"
+	local memory, memoryAuto = {}, nil
+	if disk then
+		pcall(function() if not isfolder(FOLDER) then makefolder(FOLDER) end end)
+	end
+
+	local function cleanName(n)
+		n = tostring(n or ""):gsub("[^%w _%-]", "")
+		n = n:gsub("^%s+", ""):gsub("%s+$", "")
+		return n:sub(1, 24)
+	end
+
+	-- every registered setting -> JSON text
+	local function snapshot()
+		local data = {}
+		for key, item in pairs(cfgItems) do
+			local v = item.get()
+			if item.kind == "color" then v = v:ToHex() end
+			data[key] = v
+		end
+		return HttpService:JSONEncode(data)
+	end
+
+	-- JSON text -> sets every registered setting (UI + feature) that the config contains
+	local function applyConfig(json)
+		local ok, data = pcall(function() return HttpService:JSONDecode(json) end)
+		if not ok or type(data) ~= "table" then return false end
+		for key, item in pairs(cfgItems) do
+			local v = data[key]
+			if v ~= nil and type(v) == EXPECT[item.kind] then
+				if item.kind == "color" then
+					local okc, c = pcall(Color3.fromHex, v)
+					v = okc and c or nil
+				end
+				if v ~= nil then pcall(item.set, v) end
+			end
+		end
+		return true
+	end
+
+	local function readIf(path)
+		local ok, res = pcall(function()
+			if isfile(path) then return readfile(path) end
+			return nil
+		end)
+		if ok then return res end
+		return nil
+	end
+
+	local function listConfigs()
+		local names = {}
+		if disk then
+			local ok, files = pcall(listfiles, FOLDER)
+			if ok and type(files) == "table" then
+				for _, f in ipairs(files) do
+					local n = tostring(f):match("([^/\\]+)%.json$")
+					if n then table.insert(names, n) end
+				end
+			end
+		else
+			for n in pairs(memory) do table.insert(names, n) end
+		end
+		table.sort(names, function(a, b) return a:lower() < b:lower() end)
+		return names
+	end
+
+	local function readConfig(n)
+		if disk then return readIf(FOLDER .. "/" .. n .. ".json") end
+		return memory[n]
+	end
+
+	local function writeConfig(n, json)
+		if disk then return (pcall(writefile, FOLDER .. "/" .. n .. ".json", json)) end
+		memory[n] = json
+		return true
+	end
+
+	local function getAuto()
+		local a
+		if disk then a = readIf(AUTO_FILE) else a = memoryAuto end
+		if a then a = cleanName(a) end
+		if a == "" then a = nil end
+		return a
+	end
+
+	local function setAuto(n)
+		if disk then pcall(writefile, AUTO_FILE, n or "") else memoryAuto = n end
+	end
+
+	-- ui: one card in the Settings page
+	local cr = newRow(setRows, "Configs", 200)
+	local baseNote = disk and "Saved as files" or "Session only (no file access)"
+	local status = label(cr, baseNote, 11, Enum.Font.Gotham, GRAY)
+	status.AnchorPoint = Vector2.new(1, 0) status.Position = UDim2.new(1, -12, 0, 11) status.Size = UDim2.fromOffset(220, 16)
+	status.TextXAlignment = Enum.TextXAlignment.Right
+	local statusToken = 0
+	local function say(text)
+		statusToken += 1
+		local mine = statusToken
+		status.Text = text
+		task.delay(3, function() if statusToken == mine then status.Text = baseNote end end)
+	end
+
+	local function makeBtn(text, pos, size, primary)
+		local b = Instance.new("TextButton")
+		b.Position = pos b.Size = size b.AutoButtonColor = false b.Text = text
+		b.Font = Enum.Font.GothamBold b.TextSize = 12
+		b.BackgroundColor3 = primary and WHITE or Color3.fromRGB(40, 40, 40)
+		b.TextColor3 = primary and BLACK or WHITE b.Parent = cr
+		corner(b, 6)
+		if not primary then stroke(b, 0.6) end
+		local base = b.BackgroundColor3
+		b.MouseEnter:Connect(function() tween(b, 0.15, { BackgroundColor3 = base:Lerp(WHITE, 0.15) }) end)
+		b.MouseLeave:Connect(function() tween(b, 0.15, { BackgroundColor3 = base }) end)
+		return b
+	end
+
+	local box = Instance.new("TextBox")
+	box.Position = UDim2.fromOffset(12, 36) box.Size = UDim2.new(1, -104, 0, 28)
+	box.BackgroundColor3 = Color3.fromRGB(24, 24, 24) box.Text = "" box.PlaceholderText = "Config name"
+	box.PlaceholderColor3 = GRAY box.TextColor3 = WHITE box.Font = Enum.Font.GothamMedium box.TextSize = 13
+	box.ClearTextOnFocus = false box.TextXAlignment = Enum.TextXAlignment.Left box.Parent = cr
+	corner(box, 6) stroke(box, 0.8)
+	local boxPad = Instance.new("UIPadding") boxPad.PaddingLeft = UDim.new(0, 8) boxPad.Parent = box
+
+	local saveBtn = makeBtn("Save", UDim2.new(1, -84, 0, 36), UDim2.fromOffset(72, 28), true)
+	local loadBtn = makeBtn("Load", UDim2.fromOffset(12, 168), UDim2.new(0.5, -16, 0, 28), false)
+	local autoBtn = makeBtn("Save as autoload", UDim2.new(0.5, 4, 0, 168), UDim2.new(0.5, -16, 0, 28), false)
+
+	local list = Instance.new("ScrollingFrame")
+	list.Position = UDim2.fromOffset(12, 72) list.Size = UDim2.new(1, -24, 0, 88)
+	list.BackgroundColor3 = Color3.fromRGB(10, 10, 10) list.BorderSizePixel = 0
+	list.ScrollBarThickness = 3 list.ScrollBarImageColor3 = GRAY
+	list.CanvasSize = UDim2.new() list.AutomaticCanvasSize = Enum.AutomaticSize.Y list.Parent = cr
+	corner(list, 6) stroke(list, 0.85)
+	local listLayout = Instance.new("UIListLayout")
+	listLayout.Padding = UDim.new(0, 2) listLayout.SortOrder = Enum.SortOrder.LayoutOrder listLayout.Parent = list
+	local listPad = Instance.new("UIPadding")
+	listPad.PaddingTop = UDim.new(0, 4) listPad.PaddingBottom = UDim.new(0, 4)
+	listPad.PaddingLeft = UDim.new(0, 4) listPad.PaddingRight = UDim.new(0, 4) listPad.Parent = list
+
+	local selected = nil
+	local refreshList
+
+	local function targetName()
+		local n = cleanName(box.Text)
+		if n == "" then n = selected or "" end
+		return n
+	end
+
+	local function refreshAutoBtn()
+		local n = targetName()
+		autoBtn.Text = (n ~= "" and n == getAuto()) and "Remove autoload" or "Save as autoload"
+	end
+
+	refreshList = function()
+		for _, c in ipairs(list:GetChildren()) do
+			if not (c:IsA("UIListLayout") or c:IsA("UIPadding")) then c:Destroy() end
+		end
+		local auto = getAuto()
+		local names = listConfigs()
+		if #names == 0 then
+			local empty = label(list, "No saved configs yet", 12, Enum.Font.Gotham, GRAY)
+			empty.Size = UDim2.new(1, 0, 0, 24)
+			return
+		end
+		for i, n in ipairs(names) do
+			local sel = (n == selected)
+			local b = Instance.new("TextButton")
+			b.LayoutOrder = i b.Size = UDim2.new(1, 0, 0, 24) b.AutoButtonColor = false
+			b.BackgroundColor3 = sel and WHITE or Color3.fromRGB(28, 28, 28)
+			b.Text = n b.Font = Enum.Font.GothamMedium b.TextSize = 12
+			b.TextColor3 = sel and BLACK or WHITE b.TextXAlignment = Enum.TextXAlignment.Left
+			b.Parent = list corner(b, 5)
+			local pad = Instance.new("UIPadding") pad.PaddingLeft = UDim.new(0, 8) pad.Parent = b
+			if n == auto then
+				local tag = label(b, "AUTO", 10, Enum.Font.GothamBlack, sel and BLACK or GRAY)
+				tag.AnchorPoint = Vector2.new(1, 0.5) tag.Position = UDim2.new(1, -6, 0.5, 0)
+				tag.Size = UDim2.fromOffset(40, 14) tag.TextXAlignment = Enum.TextXAlignment.Right
+			end
+			b.Activated:Connect(function()
+				selected = n
+				box.Text = n
+				refreshList()
+				refreshAutoBtn()
+			end)
+		end
+	end
+
+	box:GetPropertyChangedSignal("Text"):Connect(function()
+		if selected and box.Text ~= selected then
+			selected = nil
+			refreshList()
+		end
+		refreshAutoBtn()
+	end)
+
+	saveBtn.Activated:Connect(function()
+		local n = cleanName(box.Text)
+		if n == "" then say("Type a name first") return end
+		if writeConfig(n, snapshot()) then
+			selected = n
+			box.Text = n
+			refreshList() refreshAutoBtn()
+			say("Saved '" .. n .. "'")
+		else
+			say("Couldn't save")
+		end
+	end)
+
+	loadBtn.Activated:Connect(function()
+		local n = targetName()
+		if n == "" then say("Pick a config first") return end
+		local json = readConfig(n)
+		if not json then say("'" .. n .. "' not found") return end
+		if applyConfig(json) then say("Loaded '" .. n .. "'") else say("Config is corrupted") end
+	end)
+
+	autoBtn.Activated:Connect(function()
+		local n = targetName()
+		if n == "" then say("Type a name first") return end
+		if n == getAuto() then
+			setAuto(nil)
+			say("Autoload removed")
+		else
+			if not writeConfig(n, snapshot()) then say("Couldn't save") return end
+			setAuto(n)
+			selected = n
+			box.Text = n
+			say("Autoload: " .. n)
+		end
+		refreshList() refreshAutoBtn()
+	end)
+
+	refreshList()
+	refreshAutoBtn()
+
+	-- autoload: apply the chosen config right at startup
+	local auto = getAuto()
+	if auto then
+		local json = readConfig(auto)
+		if json and applyConfig(json) then
+			selected = auto
+			box.Text = auto
+			refreshList() refreshAutoBtn()
+			say("Autoloaded '" .. auto .. "'")
+		end
+	end
+end
 
 pages[1].Visible = true
 
@@ -1179,6 +1485,7 @@ workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(functio
 end)
 
 ---------------------------------------------------------------- loading screen
+do -- (scoped so the loading-screen locals do not count toward Lua's 200-local limit)
 local LOAD_TIME = 3 -- seconds before the menu opens
 
 -- >>> PASTE YOUR LOGO'S IMAGE ID HERE (the number after rbxassetid://) <<<
@@ -1291,6 +1598,8 @@ task.spawn(function()
 	task.wait(0.7)
 	loader:Destroy()
 end)
+
+end -- end of loading screen scope
 
 ---------------------------------------------------------------- snowfall
 task.spawn(function()
