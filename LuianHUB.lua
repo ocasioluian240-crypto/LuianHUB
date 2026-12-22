@@ -9,7 +9,7 @@
 	        FOV circle (optional: limits the lock to the circle), Visual Check, Team Check,
 	        Aim spot (Head / Torso), circle size + color
 	CHARACTER: WalkSpeed (10-300), Fly (10-100, on-screen up/down buttons), Noclip,
-	        Ragebot (flicks behind the nearest player within 450 studs, looks at their head, jumps back, repeats)
+	        Ragebot (teleports to a new random spot around the nearest player or bot every frame, always facing their head; turn it off to go back)
 	ESP:    2D Box, Skeleton, Name, Distance (each with its own color wheel)
 	The menu draws on top of the game's own interface (high DisplayOrder).
 	ESP and aimbot work on players AND bots (any NPC model with a Humanoid) within MAX_DISTANCE studs (450).
@@ -89,13 +89,25 @@ local scale = Instance.new("UIScale") scale.Scale = 0.8 scale.Parent = main
 -- background image (the anime LuianHUB art, faded so the menu stays readable)
 -- >>> PASTE THE BACKGROUND IMAGE'S IMAGE ID HERE (upload it to Roblox first) <<<
 local BG_IMAGE = "rbxassetid://71738932679559"
-local BG_FADE = 0.75 -- 0 = fully visible, 1 = invisible
+local BG_FADE = 0.5 -- 0 = fully visible, 1 = invisible
 local bgImage = Instance.new("ImageLabel")
 bgImage.Name = "Background"
 bgImage.AnchorPoint = Vector2.new(0.5, 0.5) bgImage.Position = UDim2.fromScale(0.5, 0.5)
 bgImage.Size = UDim2.fromScale(1, 1) bgImage.BackgroundTransparency = 1
 bgImage.Image = BG_IMAGE bgImage.ScaleType = Enum.ScaleType.Crop bgImage.Visible = (BG_IMAGE ~= "rbxassetid://0")
 bgImage.ImageTransparency = BG_FADE bgImage.ZIndex = 1 bgImage.Parent = main
+
+-- reports in the Output window (View > Output in Studio, or F9 in game) whether the background loaded
+task.spawn(function()
+	game:GetService("ContentProvider"):PreloadAsync({ bgImage }, function(id, status)
+		if status == Enum.AssetFetchStatus.Success then
+			print("[LuianHUB] background loaded OK:", id)
+		else
+			warn("[LuianHUB] background FAILED to load (" .. tostring(status) .. "): " .. tostring(id)
+				.. " -- usually a Decal ID instead of an Image ID, or the image is still in moderation")
+		end
+	end)
+end)
 
 -- snowfall layer (behind everything in the window)
 local snow = Instance.new("Frame")
@@ -177,7 +189,7 @@ end
 -- asGroup = true makes the row a CanvasGroup so things inside it get clipped (used for dropdowns)
 local function newRow(parent, name, height, asGroup)
 	local row = Instance.new(asGroup and "CanvasGroup" or "Frame")
-	row.Size = UDim2.new(1, 0, 0, height) row.BackgroundColor3 = ROW row.BackgroundTransparency = 0.2
+	row.Size = UDim2.new(1, 0, 0, height) row.BackgroundColor3 = ROW row.BackgroundTransparency = 0.45
 	row.Parent = parent corner(row, 8) stroke(row, 0.88)
 	local t = label(row, name, 14) t.Position = UDim2.fromOffset(12, 10) t.Size = UDim2.fromOffset(160, 20)
 	t.TextXAlignment = Enum.TextXAlignment.Left
@@ -789,24 +801,19 @@ RunService:BindToRenderStep("LuianAimAssist", Enum.RenderPriority.Camera.Value +
 	end
 end)
 
----------------------------------------------------------------- features: ragebot (flick behind a player, look at their head, jump back, repeat)
+---------------------------------------------------------------- features: ragebot (teleports to a new random spot around the target every frame, always facing their head)
 local rageOn = false
-local RAGE_BEHIND = 4          -- studs behind the target
-local RAGE_AT_TARGET = 0.001   -- seconds spent behind the target (one frame is the real minimum)
-local RAGE_AT_HOME = 0.1       -- seconds spent back at your last location before the next flick
-local RAGE_AIM_CAMERA = true   -- snap the camera onto the target's head while behind them
-local rageHome                 -- CFrame of your last location (where you jump back to)
+local RAGE_RADIUS_MIN, RAGE_RADIUS_MAX = 3, 7 -- studs: how far from the target each random spot is
+local RAGE_AIM_CAMERA = true                   -- keep the camera locked on the target's head
+local rageHome                                 -- CFrame of where you were before the ragebot took over
 local rageAtTarget = false
-local rageNext = 0
+local rageNext = 0                             -- (kept for the toggle code)
+local rageTarget                               -- { model, hum, root, plr } currently being chased
 
-local function validRageTarget(plr, origin)
-	if plr == player then return false end
-	if teamCheckOn and player.Team and plr.Team == player.Team then return false end
-	local char = plr.Character
-	local hum = char and char:FindFirstChildOfClass("Humanoid")
-	local hrp = char and char:FindFirstChild("HumanoidRootPart")
-	return hum ~= nil and hrp ~= nil and hum.Health > 0
-		and (hrp.Position - origin).Magnitude <= MAX_DISTANCE -- only players inside the 450 stud radius
+local function rageStillValid(t)
+	if not t.model.Parent or not t.root.Parent or t.hum.Health <= 0 then return false end
+	if t.plr and teamCheckOn and player.Team and t.plr.Team == player.Team then return false end
+	return true
 end
 
 local function rageReturn(myHrp)
@@ -816,57 +823,58 @@ local function rageReturn(myHrp)
 		myHrp.AssemblyAngularVelocity = Vector3.zero
 	end
 	rageAtTarget = false
+	rageTarget = nil
 end
 
 RunService.Heartbeat:Connect(function()
 	if not rageOn then return end
 	local _, _, myHrp = getChar()
-	if not myHrp then rageAtTarget = false return end
-	local now = os.clock()
+	if not myHrp then rageAtTarget = false rageTarget = nil return end
 
-	-- currently behind a player: after RAGE_AT_TARGET, jump back to the last location
-	if rageAtTarget then
-		if now >= rageNext then
-			rageReturn(myHrp)
-			rageNext = now + RAGE_AT_HOME
-		end
+	-- target gone (died, left, team changed): go back to where you were
+	if rageTarget and not rageStillValid(rageTarget) then
+		rageReturn(myHrp)
 		return
 	end
-	if now < rageNext then return end
 
-	-- pick the nearest valid player inside the radius
-	local origin = myHrp.Position
-	local target, bestD
-	for _, plr in ipairs(Players:GetPlayers()) do
-		if validRageTarget(plr, origin) then
-			local d = (plr.Character.HumanoidRootPart.Position - origin).Magnitude
-			if not bestD or d < bestD then
-				target, bestD = plr, d
+	-- pick the nearest player or bot inside the 450 stud radius
+	if not rageTarget then
+		local origin = myHrp.Position
+		local best, bestD
+		for _, t in ipairs(getTargets()) do
+			if rageStillValid(t) then
+				local d = (t.root.Position - origin).Magnitude
+				if d <= MAX_DISTANCE and (not bestD or d < bestD) then
+					best, bestD = t, d
+				end
 			end
 		end
+		if not best then return end
+		rageTarget = best
 	end
-	if not target then return end
 
-	local tChar = target.Character
-	local tHrp = tChar.HumanoidRootPart
-	local head = tChar:FindFirstChild("Head") or tHrp
+	if not rageAtTarget then
+		rageHome = myHrp.CFrame
+		rageAtTarget = true
+	end
 
-	rageHome = myHrp.CFrame -- remember where we were
-	local behind = tHrp.CFrame:PointToWorldSpace(Vector3.new(0, 0, RAGE_BEHIND)) -- +Z = directly behind them
-	-- turn the body toward their head (kept level so the character doesn't tilt)
-	local lookFlat = Vector3.new(head.Position.X, behind.Y, head.Position.Z)
-	myHrp.CFrame = CFrame.lookAt(behind, lookFlat)
+	-- a new random spot around the target every frame, body turned toward their head
+	local tPos = rageTarget.root.Position
+	local head = rageTarget.model:FindFirstChild("Head") or rageTarget.root
+	local ang = math.random() * math.pi * 2
+	local r = RAGE_RADIUS_MIN + math.random() * (RAGE_RADIUS_MAX - RAGE_RADIUS_MIN)
+	local pos = tPos + Vector3.new(math.cos(ang) * r, 0, math.sin(ang) * r)
+	myHrp.CFrame = CFrame.lookAt(pos, Vector3.new(head.Position.X, pos.Y, head.Position.Z))
 	myHrp.AssemblyLinearVelocity = Vector3.zero
 	myHrp.AssemblyAngularVelocity = Vector3.zero
+end)
 
-	if RAGE_AIM_CAMERA then
-		local cam = workspace.CurrentCamera
-		local camPos = cam.CFrame.Position + (behind - origin)
-		cam.CFrame = CFrame.lookAt(camPos, head.Position)
-	end
-
-	rageAtTarget = true
-	rageNext = now + RAGE_AT_TARGET
+-- camera stays on the target's head (runs after the default camera and the aimbot)
+RunService:BindToRenderStep("LuianRageAim", Enum.RenderPriority.Camera.Value + 2, function()
+	if not (rageOn and RAGE_AIM_CAMERA and rageAtTarget and rageTarget) then return end
+	local head = rageTarget.model:FindFirstChild("Head") or rageTarget.root
+	local cam = workspace.CurrentCamera
+	cam.CFrame = CFrame.lookAt(cam.CFrame.Position, head.Position)
 end)
 
 ---------------------------------------------------------------- features: autoshoot (triggerbot)
