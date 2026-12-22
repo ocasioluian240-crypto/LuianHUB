@@ -10,7 +10,7 @@
 	        FOV circle (optional: limits the lock to the circle), Visual Check, Team Check,
 	        Aim spot (Head / Torso), circle size + color
 	CHARACTER: WalkSpeed (10-300), Fly (10-100, on-screen up/down buttons), Noclip,
-	        Ragebot (teleports to a new random spot around the nearest player or bot every frame, always facing their head; turn it off to go back)
+	        Ragebot (teleports to a new random spot around the nearest player (not bots) every frame, always facing their head; turn it off to go back)
 	ESP:    2D Box, Skeleton, Name, Distance (each with its own color wheel)
 	The menu draws on top of the game's own interface (high DisplayOrder).
 	ESP and aimbot work on players AND bots (any NPC model with a Humanoid) within MAX_DISTANCE studs (450).
@@ -814,6 +814,7 @@ local rageNext = 0                             -- (kept for the toggle code)
 local rageTarget                               -- { model, hum, root, plr } currently being chased
 
 local function rageStillValid(t)
+	if not t.plr then return false end -- skip bots/NPCs, real players only
 	if not t.model.Parent or not t.root.Parent or t.hum.Health <= 0 then return false end
 	if t.plr and teamCheckOn and player.Team and t.plr.Team == player.Team then return false end
 	return true
@@ -840,7 +841,7 @@ RunService.Heartbeat:Connect(function()
 		return
 	end
 
-	-- pick the nearest player or bot inside the 450 stud radius
+	-- pick the nearest player (no bots) inside the 450 stud radius
 	if not rageTarget then
 		local origin = myHrp.Position
 		local best, bestD
@@ -2156,6 +2157,9 @@ task.spawn(function()
 			tw.Completed:Once(function() f:Destroy() end)
 			tw:Play()
 		end
+		task.wait(snowWait)
+	end
+end)
 		task.wait(snowWait)
 	end
 end)
