@@ -3,7 +3,7 @@
 	Put in: StarterPlayer > StarterPlayerScripts (in your own place / Studio)
 	PC:     RightShift toggles the menu
 	Mobile: tap the round "LH" button to open/close the menu
-	Tabs:   AIM | TRIGGER | CHARACTER | ESP | SETTINGS
+	Tabs:   AIM | TRIGGER | CHARACTER | ESP | VISUAL | SETTINGS
 	TRIGGER: Autoshoot clicks by itself when your crosshair is on a player or bot (delay slider 10-450 ms)
 	AIM:    toggle Aimbot (it locks on by itself). The dropdown has:
 	        FOV circle (optional: limits the lock to the circle), Visual Check, Team Check,
@@ -16,6 +16,8 @@
 	On start a small black loading card (LuianHUB logo + snow + progress bar) shows for LOAD_TIME seconds, then the menu opens.
 	Set LOGO_ID (in the loading screen section) to your uploaded logo's Image ID.
 ]]
+
+print("[LuianHUB] version GRAY-2 running")
 
 local Players = game:GetService("Players")
 local TweenService = game:GetService("TweenService")
@@ -37,7 +39,7 @@ local INACTIVE = Color3.fromRGB(150, 150, 150)
 
 local WIN_W, WIN_H = 560, 500
 local SIDE_W = 160
-local TAB_NAMES = { "AIM", "TRIGGER", "CHARACTER", "ESP", "SETTINGS" }
+local TAB_NAMES = { "AIM", "TRIGGER", "CHARACTER", "ESP", "VISUAL", "SETTINGS" }
 local TAB_H, TAB_GAP = 36, 6
 
 local visible = true
@@ -88,7 +90,7 @@ local scale = Instance.new("UIScale") scale.Scale = 0.8 scale.Parent = main
 
 -- background image (the anime LuianHUB art, faded so the menu stays readable)
 -- >>> PASTE THE BACKGROUND IMAGE'S IMAGE ID HERE (upload it to Roblox first) <<<
-local BG_IMAGE = "rbxassetid://71738932679559"
+local BG_IMAGE = "rbxassetid://109810105642825"
 local BG_FADE = 0.5 -- 0 = fully visible, 1 = invisible
 local bgImage = Instance.new("ImageLabel")
 bgImage.Name = "Background"
@@ -1197,11 +1199,185 @@ espRow("Name", "name")
 espRow("Distance", "dist")
 
 -- SETTINGS
+do -- VISUAL tab (scoped so these locals do not count toward the 200-local limit)
+	local rows = makePage("VISUAL")
+	local Lighting = game:GetService("Lighting")
+
+	-- gray FPS-boost sky
+	-- solid gray skybox image (gray_sky.png)
+	local GRAY_SKY_IMAGE = "rbxassetid://133975673341991"
+	local hidden, gray, oldShadows = {}, nil, nil
+	addToggle(newRow(rows, "Gray sky", 40), function(on)
+		if on then
+			gray = Instance.new("Sky")
+			for _, face in ipairs({ "Bk", "Dn", "Ft", "Lf", "Rt", "Up" }) do
+				gray["Skybox" .. face] = GRAY_SKY_IMAGE
+			end
+			gray.CelestialBodiesShown = false gray.StarCount = 0
+			gray.Parent = Lighting
+			print("[LuianHUB] gray sky ON")
+			local sky = gray
+			task.spawn(function()
+				game:GetService("ContentProvider"):PreloadAsync({ sky }, function(id, status)
+					print("[LuianHUB] sky image:", id, status.Name)
+				end)
+				task.wait(1)
+				print("[LuianHUB] our sky still in Lighting:", sky.Parent == Lighting)
+			end)
+			task.spawn(function()
+				local mine = gray
+				while gray == mine do -- keep hiding, in case the game adds its sky back
+					for _, root in ipairs({ Lighting, workspace.Terrain, workspace.CurrentCamera }) do
+						for _, o in ipairs(root:GetDescendants()) do
+							if o ~= mine and (o:IsA("Sky") or o:IsA("Atmosphere") or o:IsA("Clouds")) then
+								table.insert(hidden, { o, o.Parent })
+								o.Parent = nil
+							end
+						end
+					end
+					if mine.Parent ~= Lighting then mine.Parent = Lighting end
+					task.wait(0.5)
+				end
+			end)
+			-- lists very large parts, which may be a cloud or sky dome
+			for _, o in ipairs(workspace:GetDescendants()) do
+				if o:IsA("BasePart") and not o:IsA("Terrain") and math.max(o.Size.X, o.Size.Y, o.Size.Z) >= 1000 then
+					print("[LuianHUB] huge part:", o:GetFullName())
+				end
+			end
+			oldShadows = Lighting.GlobalShadows
+			Lighting.GlobalShadows = false
+		else
+			if gray then gray:Destroy() gray = nil end
+			for _, h in ipairs(hidden) do pcall(function() h[1].Parent = h[2] end) end
+			table.clear(hidden)
+			Lighting.GlobalShadows = oldShadows
+		end
+	end, false, "graySky")
+
+	-- no textures
+	local saved, conn = {}, nil
+	local function set(o, prop, value)
+		table.insert(saved, { o, prop, o[prop] })
+		o[prop] = value
+	end
+	local function strip(o)
+		if o:IsA("BasePart") and not o:IsA("Terrain") then
+			set(o, "Material", Enum.Material.SmoothPlastic)
+			if o:IsA("MeshPart") then set(o, "TextureID", "") end
+		elseif o:IsA("Decal") then -- also covers Texture
+			set(o, "Transparency", 1)
+		elseif o:IsA("SpecialMesh") then
+			set(o, "TextureId", "")
+		elseif o:IsA("SurfaceAppearance") then
+			set(o, "Parent", nil)
+		end
+	end
+	addToggle(newRow(rows, "No textures", 40), function(on)
+		if on then
+			for _, o in ipairs(workspace:GetDescendants()) do strip(o) end
+			conn = workspace.DescendantAdded:Connect(function(o) task.defer(strip, o) end)
+		else
+			if conn then conn:Disconnect() conn = nil end
+			for _, s in ipairs(saved) do pcall(function() s[1][s[2]] = s[3] end) end
+			table.clear(saved)
+		end
+	end, false, "noTextures")
+end
+
 local setRows = makePage("SETTINGS")
 local rs3 = newRow(setRows, "Menu key", 40)
 local keyLbl = label(rs3, showMobileUI and "LH button" or "RightShift", 13, Enum.Font.Gotham, GRAY)
 keyLbl.AnchorPoint = Vector2.new(1, 0) keyLbl.Position = UDim2.new(1, -12, 0, 10)
 keyLbl.Size = UDim2.fromOffset(120, 20) keyLbl.TextXAlignment = Enum.TextXAlignment.Right
+
+---------------------------------------------------------------- device spoofer (client side only)
+do
+	local PROFILES = {
+		PC = {
+			TouchEnabled = false, KeyboardEnabled = true, MouseEnabled = true, GamepadEnabled = false,
+			LastInputType = Enum.UserInputType.Keyboard, platform = Enum.Platform.Windows, tenFoot = false,
+		},
+		Mobile = {
+			TouchEnabled = true, KeyboardEnabled = false, MouseEnabled = false, GamepadEnabled = false,
+			LastInputType = Enum.UserInputType.Touch, platform = Enum.Platform.IOS, tenFoot = false,
+		},
+		Controller = {
+			TouchEnabled = false, KeyboardEnabled = false, MouseEnabled = false, GamepadEnabled = true,
+			LastInputType = Enum.UserInputType.Gamepad1, platform = Enum.Platform.XBoxOne, tenFoot = false,
+		},
+	}
+	local ORDER = { "Controller", "PC", "Mobile" }
+	local spoof = nil -- nil = off (real device)
+
+	-- Needs hooking functions that only some script environments provide. A normal Roblox LocalScript
+	-- cannot change what UserInputService reports, so there the buttons just say "not supported".
+	local supported = type(hookmetamethod) == "function" and type(getnamecallmethod) == "function"
+		and type(checkcaller) == "function" and type(newcclosure) == "function"
+
+	if supported then
+		local oldIndex, oldNamecall
+		oldIndex = hookmetamethod(game, "__index", newcclosure(function(self, key)
+			if spoof and not checkcaller() and self == UIS and type(key) == "string" then
+				local v = PROFILES[spoof][key]
+				if v ~= nil then return v end
+			end
+			return oldIndex(self, key)
+		end))
+		oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
+			if spoof and not checkcaller() then
+				local m = getnamecallmethod()
+				if self == UIS then
+					if m == "GetPlatform" then return PROFILES[spoof].platform end
+					if m == "GetLastInputType" then return PROFILES[spoof].LastInputType end
+				elseif self == GuiService and m == "IsTenFootInterface" then
+					return PROFILES[spoof].tenFoot
+				end
+			end
+			return oldNamecall(self, ...)
+		end))
+	end
+
+	local dr = newRow(setRows, "Device spoofer", 62)
+	local note = label(dr, supported and "Off" or "Not supported here", 11, Enum.Font.Gotham, GRAY)
+	note.AnchorPoint = Vector2.new(1, 0) note.Position = UDim2.new(1, -12, 0, 11) note.Size = UDim2.fromOffset(180, 16)
+	note.TextXAlignment = Enum.TextXAlignment.Right
+
+	local holder = Instance.new("Frame")
+	holder.Position = UDim2.fromOffset(12, 32) holder.Size = UDim2.new(1, -24, 0, 24)
+	holder.BackgroundTransparency = 1 holder.Parent = dr
+	local hl = Instance.new("UIListLayout")
+	hl.FillDirection = Enum.FillDirection.Horizontal hl.Padding = UDim.new(0, 6) hl.Parent = holder
+
+	local btns = {}
+	local function setSpoof(name)
+		if name ~= nil and not PROFILES[name] then name = nil end
+		spoof = name
+		for n, b in pairs(btns) do
+			local sel = (n == name)
+			tween(b, 0.2, { BackgroundColor3 = sel and WHITE or Color3.fromRGB(40, 40, 40), TextColor3 = sel and BLACK or INACTIVE })
+		end
+		if supported then note.Text = name and ("Spoofing: " .. name) or "Off" end
+	end
+	for _, n in ipairs(ORDER) do
+		local b = Instance.new("TextButton")
+		b.Size = UDim2.new(1 / 3, -4, 1, 0) b.AutoButtonColor = false b.Text = n
+		b.Font = Enum.Font.GothamBold b.TextSize = 12 b.TextColor3 = INACTIVE
+		b.BackgroundColor3 = Color3.fromRGB(40, 40, 40) b.Parent = holder
+		corner(b, 6) stroke(b, 0.6)
+		b.Activated:Connect(function()
+			if not supported then return end
+			setSpoof(spoof == n and nil or n) -- click the selected one again to turn it off
+		end)
+		btns[n] = b
+	end
+
+	cfgItems.deviceSpoof = {
+		kind = "string",
+		get = function() return spoof or "" end,
+		set = function(n) if supported then setSpoof(n ~= "" and n or nil) end end,
+	}
+end
 
 ---------------------------------------------------------------- configs (save / load / save as autoload / list)
 do
