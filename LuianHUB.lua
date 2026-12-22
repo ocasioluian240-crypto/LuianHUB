@@ -10,7 +10,7 @@
 	        FOV circle (optional: limits the lock to the circle), Visual Check, Team Check,
 	        Aim spot (Head / Torso), circle size + color
 	CHARACTER: WalkSpeed (10-300), Fly (10-100, on-screen up/down buttons), Noclip,
-	        Ragebot (teleports to a new random spot around the nearest player (not bots) every frame, always facing their head; turn it off to go back)
+	        RAGEBOT tab - Ragebot (Void spam: sits in the void and randomly pops out next to the target) (teleports to a new random spot around the nearest player (not bots) every frame, always facing their head; turn it off to go back)
 	ESP:    2D Box, Skeleton, Name, Distance (each with its own color wheel)
 	The menu draws on top of the game's own interface (high DisplayOrder).
 	ESP and aimbot work on players AND bots (any NPC model with a Humanoid) within MAX_DISTANCE studs (450).
@@ -40,7 +40,7 @@ local INACTIVE = Color3.fromRGB(150, 150, 150)
 
 local WIN_W, WIN_H = 560, 500
 local SIDE_W = 160
-local TAB_NAMES = { "AIM", "TRIGGER", "CHARACTER", "ESP", "VISUAL", "SETTINGS" }
+local TAB_NAMES = { "AIM", "TRIGGER", "RAGEBOT", "CHARACTER", "ESP", "VISUAL", "SETTINGS" }
 local TAB_H, TAB_GAP = 36, 6
 
 local visible = true
@@ -806,7 +806,9 @@ end)
 
 ---------------------------------------------------------------- features: ragebot (teleports to a new random spot around the target every frame, always facing their head)
 local rageOn = false
-local RAGE_RADIUS_MIN, RAGE_RADIUS_MAX = 3, 7 -- studs: how far from the target each random spot is
+local voidOn = false -- Void spam: sit in the void and randomly pop out next to the target
+local VOID_CHANCE = 0.25 -- chance per frame to pop out next to the target (the rest of the frames are spent in the void)
+local RAGE_DISTANCE = 5 -- studs: how close to the target each random spot is (slider in the RAGEBOT tab)
 local RAGE_AIM_CAMERA = true                   -- keep the camera locked on the target's head
 local rageHome                                 -- CFrame of where you were before the ragebot took over
 local rageAtTarget = false
@@ -831,7 +833,7 @@ local function rageReturn(myHrp)
 end
 
 RunService.Heartbeat:Connect(function()
-	if not rageOn then return end
+	if not (rageOn or voidOn) then return end
 	local _, _, myHrp = getChar()
 	if not myHrp then rageAtTarget = false rageTarget = nil return end
 
@@ -865,8 +867,17 @@ RunService.Heartbeat:Connect(function()
 	-- a new random spot around the target every frame, body turned toward their head
 	local tPos = rageTarget.root.Position
 	local head = rageTarget.model:FindFirstChild("Head") or rageTarget.root
+
+	-- Void spam: most frames you sit in the void under the target, and now and then pop out next to them
+	if voidOn and math.random() >= VOID_CHANCE then
+		local voidY = math.max(workspace.FallenPartsDestroyHeight + 50, -3000) -- stays above the kill height
+		myHrp.CFrame = CFrame.lookAt(Vector3.new(tPos.X, voidY, tPos.Z), head.Position)
+		myHrp.AssemblyLinearVelocity = Vector3.zero
+		myHrp.AssemblyAngularVelocity = Vector3.zero
+		return
+	end
 	local ang = math.random() * math.pi * 2
-	local r = RAGE_RADIUS_MIN + math.random() * (RAGE_RADIUS_MAX - RAGE_RADIUS_MIN)
+	local r = RAGE_DISTANCE
 	local pos = tPos + Vector3.new(math.cos(ang) * r, 0, math.sin(ang) * r)
 	myHrp.CFrame = CFrame.lookAt(pos, Vector3.new(head.Position.X, pos.Y, head.Position.Z))
 	myHrp.AssemblyLinearVelocity = Vector3.zero
@@ -875,7 +886,7 @@ end)
 
 -- camera stays on the target's head (runs after the default camera and the aimbot)
 RunService:BindToRenderStep("LuianRageAim", Enum.RenderPriority.Camera.Value + 2, function()
-	if not (rageOn and RAGE_AIM_CAMERA and rageAtTarget and rageTarget) then return end
+	if not ((rageOn or voidOn) and RAGE_AIM_CAMERA and rageAtTarget and rageTarget) then return end
 	local head = rageTarget.model:FindFirstChild("Head") or rageTarget.root
 	local cam = workspace.CurrentCamera
 	cam.CFrame = CFrame.lookAt(cam.CFrame.Position, head.Position)
@@ -939,6 +950,21 @@ RunService.Heartbeat:Connect(function()
 		end
 	else
 		triggerSince = nil
+	end
+end)
+
+-- ragebot built-in autoshoot: while the Ragebot / Void spam is active, left click every 25 ms
+-- whenever the crosshair is on a player (Heartbeat runs once per frame, so the real gap is rounded up to a frame)
+local RAGE_SHOOT_DELAY = 0.025
+local rageShotAt = 0
+RunService.Heartbeat:Connect(function()
+	if not (rageOn or voidOn) or not rageAtTarget or visible or loading then return end
+	local now = os.clock()
+	if now - rageShotAt < RAGE_SHOOT_DELAY then return end
+	local model = targetUnderCrosshair()
+	if model and Players:GetPlayerFromCharacter(model) then
+		triggerClick()
+		rageShotAt = now
 	end
 end)
 
@@ -1161,6 +1187,29 @@ end, false, "trigger")
 local tr2 = newRow(trigRows, "Delay (ms)", 62)
 addSlider(tr2, 10, 450, 50, function(v) triggerDelay = v / 1000 end, true, "triggerDelay")
 
+-- RAGEBOT
+local rageRows = makePage("RAGEBOT")
+local rr1 = newRow(rageRows, "Ragebot", 40)
+addToggle(rr1, function(on)
+	rageOn = on
+	if not (rageOn or voidOn) then
+		local _, _, h = getChar()
+		rageReturn(h) -- if we're mid-flick, go back to the last location
+		rageNext = 0
+	end
+end, false, "ragebot")
+local rr2 = newRow(rageRows, "Distance (studs)", 62)
+addSlider(rr2, 1, 30, RAGE_DISTANCE, function(v) RAGE_DISTANCE = v end, true, "rageDistance")
+local rr3 = newRow(rageRows, "Void spam", 40)
+addToggle(rr3, function(on)
+	voidOn = on
+	if not (rageOn or voidOn) then
+		local _, _, h = getChar()
+		rageReturn(h) -- back to where you were before the void spam took over
+		rageNext = 0
+	end
+end, false, "voidSpam")
+
 -- CHARACTER
 local charRows = makePage("CHARACTER")
 local rc1 = newRow(charRows, "WalkSpeed", 62)
@@ -1178,15 +1227,7 @@ end, false, "fly")
 addSlider(rc2, 10, 100, flySpeed, function(v) flySpeed = v end, false, "flySpeed")
 local rc3 = newRow(charRows, "Noclip", 40)
 addToggle(rc3, setNoclip, false, "noclip")
-local rc4 = newRow(charRows, "Ragebot", 40)
-addToggle(rc4, function(on)
-	rageOn = on
-	if not on then
-		local _, _, h = getChar()
-		rageReturn(h) -- if we're mid-flick, go back to the last location
-		rageNext = 0
-	end
-end, false, "ragebot")
+
 
 -- ESP
 local espRows = makePage("ESP")
@@ -1676,6 +1717,15 @@ do
 		return true
 	end
 
+	local function deleteConfig(n)
+		if disk then
+			if type(delfile) ~= "function" then return false end
+			return (pcall(delfile, FOLDER .. "/" .. n .. ".json"))
+		end
+		memory[n] = nil
+		return true
+	end
+
 	local function getAuto()
 		local a
 		if disk then a = readIf(AUTO_FILE) else a = memoryAuto end
@@ -1725,8 +1775,9 @@ do
 	local boxPad = Instance.new("UIPadding") boxPad.PaddingLeft = UDim.new(0, 8) boxPad.Parent = box
 
 	local saveBtn = makeBtn("Save", UDim2.new(1, -84, 0, 36), UDim2.fromOffset(72, 28), true)
-	local loadBtn = makeBtn("Load", UDim2.fromOffset(12, 168), UDim2.new(0.5, -16, 0, 28), false)
-	local autoBtn = makeBtn("Save as autoload", UDim2.new(0.5, 4, 0, 168), UDim2.new(0.5, -16, 0, 28), false)
+	local loadBtn = makeBtn("Load", UDim2.fromOffset(12, 168), UDim2.new(0.3, -10, 0, 28), false)
+	local delBtn = makeBtn("Delete", UDim2.new(0.3, 4, 0, 168), UDim2.new(0.25, -8, 0, 28), false)
+	local autoBtn = makeBtn("Save as autoload", UDim2.new(0.55, 0, 0, 168), UDim2.new(0.45, -12, 0, 28), false)
 
 	local list = Instance.new("ScrollingFrame")
 	list.Position = UDim2.fromOffset(12, 72) list.Size = UDim2.new(1, -24, 0, 88)
@@ -1831,6 +1882,37 @@ do
 			say("Autoload: " .. n)
 		end
 		refreshList() refreshAutoBtn()
+	end)
+
+	-- delete: click once to arm (button says "Sure?"), click again within 3 seconds to delete the selected config
+	local delArmed, delToken = nil, 0
+	delBtn.Activated:Connect(function()
+		local n = targetName()
+		if n == "" then say("Pick a config first") return end
+		if not readConfig(n) then say("'" .. n .. "' not found") return end
+		if delArmed ~= n then
+			delArmed = n
+			delToken += 1
+			local mine = delToken
+			delBtn.Text = "Sure?"
+			say("Click Delete again to confirm")
+			task.delay(3, function()
+				if delToken == mine then delArmed = nil delBtn.Text = "Delete" end
+			end)
+			return
+		end
+		delArmed = nil
+		delToken += 1
+		delBtn.Text = "Delete"
+		if not deleteConfig(n) then
+			say(disk and type(delfile) ~= "function" and "Delete not supported here" or "Couldn't delete")
+			return
+		end
+		if getAuto() == n then setAuto(nil) end
+		selected = nil
+		box.Text = ""
+		refreshList() refreshAutoBtn()
+		say("Deleted '" .. n .. "'")
 	end)
 
 	refreshList()
