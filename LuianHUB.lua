@@ -2160,6 +2160,3 @@ task.spawn(function()
 		task.wait(snowWait)
 	end
 end)
-		task.wait(snowWait)
-	end
-end)
