@@ -3,7 +3,8 @@
 	Put in: StarterPlayer > StarterPlayerScripts (in your own place / Studio)
 	PC:     RightShift toggles the menu
 	Mobile: tap the round "LH" button to open/close the menu
-	Tabs:   AIM | CHARACTER | ESP | SETTINGS
+	Tabs:   AIM | TRIGGER | CHARACTER | ESP | SETTINGS
+	TRIGGER: Autoshoot clicks by itself when your crosshair is on a player or bot (delay slider 10-450 ms)
 	AIM:    toggle Aimbot (it locks on by itself). The dropdown has:
 	        FOV circle (optional: limits the lock to the circle), Visual Check, Team Check,
 	        Aim spot (Head / Torso), circle size + color
@@ -34,9 +35,9 @@ local ROW = Color3.fromRGB(16, 16, 16)
 local GRAY = Color3.fromRGB(120, 120, 120)
 local INACTIVE = Color3.fromRGB(150, 150, 150)
 
-local WIN_W, WIN_H = 560, 440
+local WIN_W, WIN_H = 560, 500
 local SIDE_W = 160
-local TAB_NAMES = { "AIM", "CHARACTER", "ESP", "SETTINGS" }
+local TAB_NAMES = { "AIM", "TRIGGER", "CHARACTER", "ESP", "SETTINGS" }
 local TAB_H, TAB_GAP = 36, 6
 
 local visible = true
@@ -84,6 +85,17 @@ main.Size = UDim2.fromOffset(WIN_W, WIN_H) main.BackgroundColor3 = BLACK
 main.GroupTransparency = 1 main.Parent = gui
 corner(main, 12) stroke(main, 0.75)
 local scale = Instance.new("UIScale") scale.Scale = 0.8 scale.Parent = main
+
+-- background image (the anime LuianHUB art, faded so the menu stays readable)
+-- >>> PASTE THE BACKGROUND IMAGE'S IMAGE ID HERE (upload it to Roblox first) <<<
+local BG_IMAGE = "rbxassetid://71738932679559"
+local BG_FADE = 0.75 -- 0 = fully visible, 1 = invisible
+local bgImage = Instance.new("ImageLabel")
+bgImage.Name = "Background"
+bgImage.AnchorPoint = Vector2.new(0.5, 0.5) bgImage.Position = UDim2.fromScale(0.5, 0.5)
+bgImage.Size = UDim2.fromScale(1, 1) bgImage.BackgroundTransparency = 1
+bgImage.Image = BG_IMAGE bgImage.ScaleType = Enum.ScaleType.Crop bgImage.Visible = (BG_IMAGE ~= "rbxassetid://0")
+bgImage.ImageTransparency = BG_FADE bgImage.ZIndex = 1 bgImage.Parent = main
 
 -- snowfall layer (behind everything in the window)
 local snow = Instance.new("Frame")
@@ -703,6 +715,7 @@ rayParams.IgnoreWater = true
 rayParams.RespectCanCollide = true -- non-solid stuff (hats, decor) doesn't block the check
 
 local aimSpot = "Head" -- "Head" or "Torso" (changed by the Aim spot buttons)
+local aimSmooth = 0   -- 0 = instant lock, 100 = smoothest (changed by the Smoothness slider)
 
 -- the body part the aimbot locks onto
 local function getAimPart(char, hrp)
@@ -721,7 +734,7 @@ end
 -- runs just after the default camera script, so the camera snaps to the target every frame
 -- Aimbot ON = it locks. The FOV circle is optional: with it on, only targets inside the circle count;
 -- with it off, the player closest to your crosshair anywhere on screen (within MAX_DISTANCE) is locked.
-RunService:BindToRenderStep("LuianAimAssist", Enum.RenderPriority.Camera.Value + 1, function()
+RunService:BindToRenderStep("LuianAimAssist", Enum.RenderPriority.Camera.Value + 1, function(dt)
 	if not aimOn then
 		locked = false
 		return
@@ -765,7 +778,14 @@ RunService:BindToRenderStep("LuianAimAssist", Enum.RenderPriority.Camera.Value +
 		end
 	end
 	if best then
-		cam.CFrame = CFrame.lookAt(cam.CFrame.Position, best.Position)
+		local goal = CFrame.lookAt(cam.CFrame.Position, best.Position)
+		if aimSmooth <= 0 then
+			cam.CFrame = goal -- instant lock
+		else
+			-- higher smoothness = slower turn (frame-rate independent)
+			local speed = 0.6 + 39.4 * (1 - aimSmooth / 100) ^ 2
+			cam.CFrame = cam.CFrame:Lerp(goal, 1 - math.exp(-speed * dt))
+		end
 	end
 end)
 
@@ -849,15 +869,76 @@ RunService.Heartbeat:Connect(function()
 	rageNext = now + RAGE_AT_TARGET
 end)
 
+---------------------------------------------------------------- features: autoshoot (triggerbot)
+local triggerOn = false
+local triggerDelay = 0.05 -- seconds the crosshair must stay on a target before each click (slider: 10-450 ms)
+
+local triggerParams = RaycastParams.new()
+triggerParams.FilterType = Enum.RaycastFilterType.Exclude
+triggerParams.IgnoreWater = true
+
+-- left click: uses mouse1click if your environment has it, otherwise activates the tool you are holding
+local function triggerClick()
+	if type(mouse1click) == "function" then
+		pcall(mouse1click)
+		return
+	end
+	local char = player.Character
+	local tool = char and char:FindFirstChildOfClass("Tool")
+	if tool then tool:Activate() end
+end
+
+-- the player / bot under the crosshair (or nil)
+local function targetUnderCrosshair()
+	local cam = workspace.CurrentCamera
+	local pos
+	if UIS.MouseBehavior == Enum.MouseBehavior.LockCenter or UIS.TouchEnabled then
+		local vs = cam.ViewportSize
+		pos = Vector2.new(vs.X / 2, vs.Y / 2)
+	else
+		pos = UIS:GetMouseLocation()
+	end
+	triggerParams.FilterDescendantsInstances = { player.Character }
+	local ray = cam:ViewportPointToRay(pos.X, pos.Y)
+	local hit = workspace:Raycast(ray.Origin, ray.Direction.Unit * MAX_DISTANCE, triggerParams)
+	if not hit then return nil end
+
+	local model = hit.Instance
+	while model and model ~= workspace and not humModels[model] do
+		model = model.Parent
+	end
+	if not model or model == workspace then return nil end
+	local hum = model:FindFirstChildOfClass("Humanoid")
+	if not hum or hum.Health <= 0 then return nil end
+	local plr = Players:GetPlayerFromCharacter(model)
+	if plr and teamCheckOn and player.Team and plr.Team == player.Team then return nil end
+	return model
+end
+
+local triggerSince
+RunService.Heartbeat:Connect(function()
+	if not triggerOn or visible or loading then triggerSince = nil return end -- paused while the menu is open
+	if targetUnderCrosshair() then
+		local now = os.clock()
+		if not triggerSince then triggerSince = now end
+		if now - triggerSince >= triggerDelay then
+			triggerClick()
+			triggerSince = now -- keeps clicking every <delay> while you stay on the target
+		end
+	else
+		triggerSince = nil
+	end
+end)
+
 ---------------------------------------------------------------- pages
 -- AIM (Aimbot toggle with an "FOV circle" dropdown: toggle + visual check + team check + size + color)
 local aimRows = makePage("AIM")
-local AIM_CLOSED, AIM_OPEN = 40, 360
+local AIM_CLOSED, AIM_OPEN = 40, 422
 local aimRow = newRow(aimRows, "Aimbot", AIM_CLOSED, true)
 local GREY_TXT = Color3.fromRGB(200, 200, 200)
 
 local subGroup = Instance.new("CanvasGroup")
-subGroup.Position = UDim2.fromOffset(0, 44) subGroup.Size = UDim2.new(1, 0, 0, 316)
+subGroup.Position = UDim2.fromOffset(0, 44) subGroup.Size = UDim2.new(1, 0, 0, 378)
 subGroup.BackgroundTransparency = 1 subGroup.GroupTransparency = 1 subGroup.Parent = aimRow
 local sep = Instance.new("Frame")
 sep.Position = UDim2.fromOffset(12, 0) sep.Size = UDim2.new(1, -24, 0, 1)
@@ -919,9 +1000,18 @@ cfgItems.aimSpot = {
 	set = function(n) if spotBtns[n] then setSpot(n) end end,
 }
 
+-- smoothness (0 = instant lock, 100 = smoothest)
+local smoothRow = Instance.new("Frame")
+smoothRow.Position = UDim2.fromOffset(0, 144) smoothRow.Size = UDim2.new(1, 0, 0, 62)
+smoothRow.BackgroundTransparency = 1 smoothRow.Parent = subGroup
+local smoothLbl = label(smoothRow, "Smoothness", 13, Enum.Font.Gotham, GREY_TXT)
+smoothLbl.Position = UDim2.fromOffset(24, 10) smoothLbl.Size = UDim2.fromOffset(140, 20)
+smoothLbl.TextXAlignment = Enum.TextXAlignment.Left
+addSlider(smoothRow, 0, 100, 0, function(v) aimSmooth = v end, true, "aimSmooth")
+
 -- circle size (10-150)
 local sizeRow = Instance.new("Frame")
-sizeRow.Position = UDim2.fromOffset(0, 144) sizeRow.Size = UDim2.new(1, 0, 0, 62)
+sizeRow.Position = UDim2.fromOffset(0, 206) sizeRow.Size = UDim2.new(1, 0, 0, 62)
 sizeRow.BackgroundTransparency = 1 sizeRow.Parent = subGroup
 local sizeLbl = label(sizeRow, "Circle size", 13, Enum.Font.Gotham, GREY_TXT)
 sizeLbl.Position = UDim2.fromOffset(24, 10) sizeLbl.Size = UDim2.fromOffset(140, 20)
@@ -936,7 +1026,7 @@ local fovHue, fovSat, fovVal = 0, 0, 1 -- starts white
 local WHEEL, SEGMENTS = 76, 90
 
 local colorRow = Instance.new("Frame")
-colorRow.Position = UDim2.fromOffset(0, 206) colorRow.Size = UDim2.new(1, 0, 0, 110)
+colorRow.Position = UDim2.fromOffset(0, 268) colorRow.Size = UDim2.new(1, 0, 0, 110)
 colorRow.BackgroundTransparency = 1 colorRow.Parent = subGroup
 local colorLbl = label(colorRow, "Circle color", 13, Enum.Font.Gotham, GREY_TXT)
 colorLbl.Position = UDim2.fromOffset(24, 4) colorLbl.Size = UDim2.fromOffset(140, 20)
@@ -1049,6 +1139,16 @@ addToggle(aimRow, function(on)
 	refreshFov()
 end, false, "aimbot")
 
+-- TRIGGER
+local trigRows = makePage("TRIGGER")
+local tr1 = newRow(trigRows, "Autoshoot", 40)
+addToggle(tr1, function(on)
+	triggerOn = on
+	triggerSince = nil
+end, false, "trigger")
+local tr2 = newRow(trigRows, "Delay (ms)", 62)
+addSlider(tr2, 10, 450, 50, function(v) triggerDelay = v / 1000 end, true, "triggerDelay")
+
 -- CHARACTER
 local charRows = makePage("CHARACTER")
 local rc1 = newRow(charRows, "WalkSpeed", 62)
@@ -1090,10 +1190,6 @@ espRow("Distance", "dist")
 
 -- SETTINGS
 local setRows = makePage("SETTINGS")
-local rs1 = newRow(setRows, "Snowfall", 40)
-addToggle(rs1, function(on) snowOn = on end, true, "snowfall")
-local rs2 = newRow(setRows, "Snow amount", 62)
-addSlider(rs2, 1, 10, 5, function(v) snowWait = 0.6 / v end, true, "snowAmount")
 local rs3 = newRow(setRows, "Menu key", 40)
 local keyLbl = label(rs3, showMobileUI and "LH button" or "RightShift", 13, Enum.Font.Gotham, GRAY)
 keyLbl.AnchorPoint = Vector2.new(1, 0) keyLbl.Position = UDim2.new(1, -12, 0, 10)
@@ -1356,6 +1452,56 @@ do
 			refreshList() refreshAutoBtn()
 			say("Autoloaded '" .. auto .. "'")
 		end
+	end
+end
+
+-- socials (edit the links in SOCIALS below; the box is read-only text you can select and copy)
+do
+	local SOCIALS = {
+		{ "Discord", "https://discord.gg/5EwVK4X3H" },
+		{ "TikTok",  "https://www.tiktok.com/@luianhubofficial" },
+	}
+	local copyFn = setclipboard or toclipboard or (syn and syn.write_clipboard)
+
+	local sr = newRow(setRows, "Socials", 36 + #SOCIALS * 30)
+	local note = label(sr, "", 11, Enum.Font.Gotham, GRAY)
+	note.AnchorPoint = Vector2.new(1, 0) note.Position = UDim2.new(1, -12, 0, 11) note.Size = UDim2.fromOffset(200, 16)
+	note.TextXAlignment = Enum.TextXAlignment.Right
+	local noteToken = 0
+	local function say(t)
+		noteToken += 1
+		local mine = noteToken
+		note.Text = t
+		task.delay(2.5, function() if noteToken == mine then note.Text = "" end end)
+	end
+
+	for i, entry in ipairs(SOCIALS) do
+		local y = 34 + (i - 1) * 30
+		local name = label(sr, entry[1], 12, Enum.Font.GothamBold)
+		name.Position = UDim2.fromOffset(12, y) name.Size = UDim2.fromOffset(60, 24) name.TextXAlignment = Enum.TextXAlignment.Left
+
+		local linkBox = Instance.new("TextBox")
+		linkBox.Position = UDim2.fromOffset(76, y) linkBox.Size = UDim2.new(1, -76 - 70, 0, 24)
+		linkBox.BackgroundColor3 = Color3.fromRGB(24, 24, 24) linkBox.Text = entry[2]
+		linkBox.TextColor3 = Color3.fromRGB(200, 200, 200) linkBox.Font = Enum.Font.Code linkBox.TextSize = 11
+		linkBox.TextXAlignment = Enum.TextXAlignment.Left linkBox.ClearTextOnFocus = false
+		linkBox.TextEditable = false linkBox.TextTruncate = Enum.TextTruncate.AtEnd linkBox.Parent = sr
+		corner(linkBox, 6) stroke(linkBox, 0.8)
+		local pad = Instance.new("UIPadding") pad.PaddingLeft = UDim.new(0, 6) pad.Parent = linkBox
+
+		local copy = Instance.new("TextButton")
+		copy.AnchorPoint = Vector2.new(1, 0) copy.Position = UDim2.new(1, -12, 0, y) copy.Size = UDim2.fromOffset(54, 24)
+		copy.BackgroundColor3 = Color3.fromRGB(40, 40, 40) copy.AutoButtonColor = false copy.Text = "Copy"
+		copy.Font = Enum.Font.GothamBold copy.TextSize = 12 copy.TextColor3 = WHITE copy.Parent = sr
+		corner(copy, 6) stroke(copy, 0.6)
+		copy.Activated:Connect(function()
+			if copyFn and pcall(copyFn, entry[2]) then
+				say("Copied " .. entry[1])
+			else
+				linkBox:CaptureFocus() -- no clipboard access: select the text and copy it yourself
+				say("Select the link and copy it")
+			end
+		end)
 	end
 end
 
