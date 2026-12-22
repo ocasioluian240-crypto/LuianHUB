@@ -4,6 +4,7 @@
 	PC:     RightShift toggles the menu
 	Mobile: tap the round "LH" button to open/close the menu
 	Tabs:   AIM | TRIGGER | CHARACTER | ESP | VISUAL | SETTINGS
+	SETTINGS: Auto Respawn, Auto Loadout
 	TRIGGER: Autoshoot clicks by itself when your crosshair is on a player or bot (delay slider 10-450 ms)
 	AIM:    toggle Aimbot (it locks on by itself). The dropdown has:
 	        FOV circle (optional: limits the lock to the circle), Visual Check, Team Check,
@@ -1286,6 +1287,18 @@ do -- VISUAL tab (scoped so these locals do not count toward the 200-local limit
 end
 
 local setRows = makePage("SETTINGS")
+do -- Settings has more rows than fit, so it scrolls
+	local scroll = Instance.new("ScrollingFrame")
+	scroll.Size = UDim2.fromScale(1, 1) scroll.BackgroundTransparency = 1 scroll.BorderSizePixel = 0
+	scroll.ScrollBarThickness = 3 scroll.ScrollBarImageColor3 = GRAY
+	scroll.CanvasSize = UDim2.new() scroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
+	scroll.ScrollingDirection = Enum.ScrollingDirection.Y scroll.Parent = setRows
+	local l = Instance.new("UIListLayout") l.Padding = UDim.new(0, 8) l.SortOrder = Enum.SortOrder.LayoutOrder l.Parent = scroll
+	local pad = Instance.new("UIPadding")
+	pad.PaddingTop = UDim.new(0, 1) pad.PaddingBottom = UDim.new(0, 1)
+	pad.PaddingLeft = UDim.new(0, 1) pad.PaddingRight = UDim.new(0, 6) pad.Parent = scroll
+	setRows = scroll
+end
 local rs3 = newRow(setRows, "Menu key", 40)
 local keyLbl = label(rs3, showMobileUI and "LH button" or "RightShift", 13, Enum.Font.Gotham, GRAY)
 keyLbl.AnchorPoint = Vector2.new(1, 0) keyLbl.Position = UDim2.new(1, -12, 0, 10)
@@ -1377,6 +1390,202 @@ do
 		get = function() return spoof or "" end,
 		set = function(n) if supported then setSpoof(n ~= "" and n or nil) end end,
 	}
+end
+
+---------------------------------------------------------------- auto respawn + auto loadout
+do
+	local row = newRow(setRows, "Auto Respawn", 40)
+	local note = label(row, "", 11, Enum.Font.Gotham, GRAY)
+	note.Position = UDim2.fromOffset(120, 12) note.Size = UDim2.new(1, -180, 0, 16)
+	note.TextXAlignment = Enum.TextXAlignment.Right
+
+	local playerGui = player:WaitForChild("PlayerGui")
+	local enabled = false
+	local buttons = setmetatable({}, { __mode = "k" }) -- every button in the game's UI
+	local lastClick = setmetatable({}, { __mode = "k" })
+
+	local function track(o)
+		if o:IsA("GuiButton") and not o:IsDescendantOf(gui) then buttons[o] = true end
+	end
+	playerGui.DescendantAdded:Connect(track)
+	for _, o in ipairs(playerGui:GetDescendants()) do track(o) end
+
+	local function norm(t) return (t:gsub("<[^>]->", ""):lower():gsub("[%s%p]", "")) end
+	-- exact name, so "Respawn (R$ 25)" or "Shotgun Skin" is never clicked
+	local function isText(o, word)
+		return (o:IsA("TextButton") or o:IsA("TextLabel")) and norm(o.Text) == word
+	end
+
+	local function onScreen(o)
+		if o.AbsoluteSize.X <= 0 or o.AbsoluteSize.Y <= 0 then return false end
+		local vs = workspace.CurrentCamera.ViewportSize
+		local c = o.AbsolutePosition + o.AbsoluteSize / 2
+		if c.X < 0 or c.Y < -60 or c.X > vs.X or c.Y > vs.Y then return false end
+		while o and o ~= playerGui do
+			if o:IsA("GuiObject") and not o.Visible then return false end
+			if o:IsA("CanvasGroup") and o.GroupTransparency >= 0.95 then return false end
+			if o:IsA("LayerCollector") then return o:IsA("ScreenGui") and o.Enabled end
+			o = o.Parent
+		end
+		return false
+	end
+
+	local function says(btn, word)
+		if isText(btn, word) then return onScreen(btn) end
+		for _, d in ipairs(btn:GetDescendants()) do -- image buttons with a text label inside
+			if isText(d, word) and onScreen(d) then return onScreen(btn) end
+		end
+		return false
+	end
+
+	local function click(b)
+		if type(firesignal) == "function" then
+			for _, name in ipairs({ "MouseButton1Down", "MouseButton1Up", "MouseButton1Click", "Activated" }) do
+				pcall(function() firesignal(b[name]) end)
+			end
+			return true
+		end
+		return (pcall(function()
+			local vim = game:GetService("VirtualInputManager")
+			local pos = b.AbsolutePosition + b.AbsoluteSize / 2
+			local screen = b:FindFirstAncestorOfClass("ScreenGui")
+			if screen and not screen.IgnoreGuiInset then pos += GuiService:GetGuiInset() end
+			vim:SendMouseButtonEvent(pos.X, pos.Y, 0, true, game, 0)
+			vim:SendMouseButtonEvent(pos.X, pos.Y, 0, false, game, 0)
+		end))
+	end
+
+	local function press(btn)
+		task.spawn(function()
+			if not click(btn) then note.Text = "Not supported here" end
+		end)
+	end
+
+	-- auto loadout ---------------------------------------------------------
+	local SLOTS = { "Primary", "Secondary", "Melee", "Utility" }
+	local WEAPONS = { -- add names between the braces to get them in that slot's list
+		Primary = { "Assault Rifle", "Bow", "Burst Rifle", "Crossbow", "Distortion", "Energy Rifle",
+			"Flamethrower", "Grenade Launcher", "Gunblade", "Minigun", "Paintball Gun", "Permafrost",
+			"RPG", "Shotgun", "Sniper", "Wildcat" },
+		Secondary = { "Handgun", "Spray", "Shorty", "Uzi", "Revolver", "Warper", "Energy Pistols",
+			"Exogun", "Slingshot", "Flare Gun", "Daggers" },
+		Melee = { "Battle Axe", "Chainsaw", "Fists", "Glast Shard", "Katana", "Knife", "Maul",
+			"Riot Shield", "Scythe", "Spear", "Trowel" },
+		Utility = { "Grenade", "Jump Pad", "Smoke Grenade", "Flashbang", "Molotov", "War Horn", "Satchel",
+			"Freeze Ray", "Subspace Tripmine", "Medkit", "Warpstone", "Grappler", "Holodome" },
+	}
+	local CLOSED, OPEN = 40, 318
+	local DARK = Color3.fromRGB(40, 40, 40)
+	local loadoutOn, current = false, "Primary"
+	local chosen = { Primary = "", Secondary = "", Melee = "", Utility = "" }
+	local done = setmetatable({}, { __mode = "k" }) -- buttons already clicked while they stay on screen
+
+	local lr = newRow(setRows, "Auto Loadout", CLOSED, true)
+	local body = Instance.new("CanvasGroup")
+	body.Position = UDim2.fromOffset(0, 40) body.Size = UDim2.new(1, 0, 0, OPEN - CLOSED)
+	body.BackgroundTransparency = 1 body.GroupTransparency = 1 body.Visible = false body.Parent = lr
+
+	local function button(parent, text)
+		local t = Instance.new("TextButton")
+		t.AutoButtonColor = false t.Text = text t.Font = Enum.Font.GothamBold t.TextSize = 11
+		t.TextColor3 = WHITE t.BackgroundColor3 = DARK t.TextTruncate = Enum.TextTruncate.AtEnd
+		t.Parent = parent corner(t, 6) stroke(t, 0.6)
+		return t
+	end
+
+	local input = Instance.new("TextBox")
+	input.Position = UDim2.fromOffset(12, 80) input.Size = UDim2.new(1, -24, 0, 28)
+	input.BackgroundColor3 = Color3.fromRGB(24, 24, 24) input.Text = "" input.ClearTextOnFocus = false
+	input.PlaceholderColor3 = GRAY input.TextColor3 = WHITE input.Font = Enum.Font.GothamMedium
+	input.TextSize = 12 input.Parent = body
+	corner(input, 6) stroke(input, 0.8)
+
+	local list = Instance.new("ScrollingFrame")
+	list.Position = UDim2.fromOffset(12, 114) list.Size = UDim2.new(1, -24, 0, 154)
+	list.BackgroundColor3 = Color3.fromRGB(10, 10, 10) list.BorderSizePixel = 0
+	list.ScrollBarThickness = 3 list.ScrollBarImageColor3 = GRAY
+	list.CanvasSize = UDim2.new() list.AutomaticCanvasSize = Enum.AutomaticSize.Y list.Parent = body
+	corner(list, 6) stroke(list, 0.85)
+	local ll = Instance.new("UIListLayout") ll.Padding = UDim.new(0, 2) ll.SortOrder = Enum.SortOrder.LayoutOrder ll.Parent = list
+
+	local boxes = {}
+	local function refresh()
+		for slot, box in pairs(boxes) do
+			local sel = slot == current
+			box.Text = slot .. ": " .. (chosen[slot] ~= "" and chosen[slot] or "None")
+			box.BackgroundColor3 = sel and WHITE or DARK
+			box.TextColor3 = sel and BLACK or WHITE
+		end
+		input.PlaceholderText = "Type a " .. current .. " weapon, then press Enter"
+		input.Text = chosen[current]
+		for _, o in ipairs(list:GetChildren()) do
+			if o:IsA("TextButton") then o:Destroy() end
+		end
+		for n, name in ipairs(WEAPONS[current]) do
+			local item = button(list, name)
+			item.Size = UDim2.new(1, -6, 0, 24) item.LayoutOrder = n
+			if name == chosen[current] then item.BackgroundColor3 = WHITE item.TextColor3 = BLACK end
+			item.Activated:Connect(function()
+				chosen[current] = chosen[current] == name and "" or name -- click again to clear
+				table.clear(done)
+				refresh()
+			end)
+		end
+	end
+
+	for n, slot in ipairs(SLOTS) do
+		local col, line = (n - 1) % 2, math.floor((n - 1) / 2)
+		local box = button(body, slot)
+		box.Position = UDim2.new(col * 0.5, col == 0 and 12 or 3, 0, line * 36 + 4)
+		box.Size = UDim2.new(0.5, -15, 0, 30)
+		boxes[slot] = box
+		box.Activated:Connect(function() current = slot refresh() end)
+		cfgItems["loadout_" .. slot] = {
+			kind = "string",
+			get = function() return chosen[slot] end,
+			set = function(v) chosen[slot] = v table.clear(done) refresh() end,
+		}
+	end
+	input.FocusLost:Connect(function()
+		chosen[current] = input.Text:match("^%s*(.-)%s*$")
+		table.clear(done)
+		refresh()
+	end)
+	refresh()
+
+	addToggle(lr, function(on)
+		loadoutOn = on
+		table.clear(done)
+		if on then body.Visible = true end
+		tween(lr, 0.45, { Size = UDim2.new(1, 0, 0, on and OPEN or CLOSED) })
+		tween(body, on and 0.4 or 0.15, { GroupTransparency = on and 0 or 1 })
+		if not on then task.delay(0.45, function() if not loadoutOn then body.Visible = false end end) end
+	end, false, "autoLoadout")
+
+	RunService.Heartbeat:Connect(function()
+		if not (enabled or loadoutOn) then return end
+		for btn in pairs(buttons) do
+			if btn:IsDescendantOf(playerGui) then
+				if enabled and os.clock() - (lastClick[btn] or 0) > 0.5 and says(btn, "respawn") then
+					lastClick[btn] = os.clock()
+					press(btn)
+				end
+				if loadoutOn then
+					local match = false
+					for _, slot in ipairs(SLOTS) do
+						if chosen[slot] ~= "" and says(btn, norm(chosen[slot])) then match = true break end
+					end
+					if match and not done[btn] then press(btn) end
+					done[btn] = match or nil -- click once each time it appears
+				end
+			end
+		end
+	end)
+
+	addToggle(row, function(on)
+		enabled = on
+		note.Text = ""
+	end, false, "autoRespawn")
 end
 
 ---------------------------------------------------------------- configs (save / load / save as autoload / list)
