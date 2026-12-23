@@ -876,8 +876,11 @@ local teamCheckOn = true -- Team Check: never lock onto (or shoot) your own team
 -- Returns a comparable key and a readable name, or nil when the game has no team info for that player.
 local function teamInfo(plr)
 	local TEAM_NAMES = { "Team", "TeamName", "TeamColor", "Side", "Faction", "Squad" }
+	-- same team color = same team (Roblox Teams and plain TeamColor games both set TeamColor)
+	if not plr.Neutral then
+		return "color:" .. tostring(plr.TeamColor), (plr.Team and plr.Team.Name or tostring(plr.TeamColor))
+	end
 	if plr.Team then return "team:" .. plr.Team.Name, plr.Team.Name end
-	if not plr.Neutral then return "color:" .. tostring(plr.TeamColor), tostring(plr.TeamColor) end
 	local places = { plr, plr:FindFirstChild("leaderstats"), plr.Character }
 	for _, src in pairs(places) do -- pairs: the list can contain nil holes
 		if src then
@@ -993,6 +996,16 @@ local rageHome                                 -- CFrame of where you were befor
 local rageAtTarget = false
 local rageNext = 0                             -- (kept for the toggle code)
 local rageTarget                               -- { model, hum, root, plr } currently being chased
+local rageCfg = { wall = true, lead = 0.06 }   -- wall = only use spots with a clear line to the head, lead = prediction in seconds
+local rageParams = RaycastParams.new()
+rageParams.FilterType = Enum.RaycastFilterType.Exclude
+rageParams.IgnoreWater = true
+
+-- where the target's head will be a moment from now (so shots land on moving players)
+local function rageAimPoint(t)
+	local head = t.model:FindFirstChild("Head") or t.root
+	return head.Position + t.root.AssemblyLinearVelocity * rageCfg.lead
+end
 
 local function rageStillValid(t)
 	if not t.plr then return false end -- skip bots/NPCs, real players only
@@ -1013,16 +1026,13 @@ end
 
 RunService.Heartbeat:Connect(function()
 	if not (rageOn or voidOn) then return end
-	local _, _, myHrp = getChar()
+	local myChar, _, myHrp = getChar()
 	if not myHrp then rageAtTarget = false rageTarget = nil return end
 
-	-- target gone (died, left, team changed): go back to where you were
-	if rageTarget and not rageStillValid(rageTarget) then
-		rageReturn(myHrp)
-		return
-	end
+	-- target gone (died, left, teammate): move straight on to the next one without going back first
+	if rageTarget and not rageStillValid(rageTarget) then rageTarget = nil end
 
-	-- pick the nearest player (no bots) inside the 450 stud radius
+	-- pick the nearest valid player inside the 450 stud radius
 	if not rageTarget then
 		local origin = myHrp.Position
 		local best, bestD
@@ -1034,7 +1044,10 @@ RunService.Heartbeat:Connect(function()
 				end
 			end
 		end
-		if not best then return end
+		if not best then
+			if rageAtTarget then rageReturn(myHrp) end -- nobody left: back to where you were
+			return
+		end
 		rageTarget = best
 	end
 
@@ -1043,22 +1056,30 @@ RunService.Heartbeat:Connect(function()
 		rageAtTarget = true
 	end
 
-	-- a new random spot around the target every frame, body turned toward their head
 	local tPos = rageTarget.root.Position
-	local head = rageTarget.model:FindFirstChild("Head") or rageTarget.root
+	local aim = rageAimPoint(rageTarget)
 
 	-- Void spam: most frames you sit in the void under the target, and now and then pop out next to them
 	if voidOn and math.random() >= VOID_CHANCE then
 		local voidY = math.max(workspace.FallenPartsDestroyHeight + 50, -3000) -- stays above the kill height
-		myHrp.CFrame = CFrame.lookAt(Vector3.new(tPos.X, voidY, tPos.Z), head.Position)
+		myHrp.CFrame = CFrame.lookAt(Vector3.new(tPos.X, voidY, tPos.Z), aim)
 		myHrp.AssemblyLinearVelocity = Vector3.zero
 		myHrp.AssemblyAngularVelocity = Vector3.zero
 		return
 	end
-	local ang = math.random() * math.pi * 2
-	local r = RAGE_DISTANCE
-	local pos = tPos + Vector3.new(math.cos(ang) * r, 0, math.sin(ang) * r)
-	myHrp.CFrame = CFrame.lookAt(pos, Vector3.new(head.Position.X, pos.Y, head.Position.Z))
+
+	-- a new random spot around the target every frame. With Wall check on, up to 8 spots are tried
+	-- and the first one with a clear line to the head is used, so you never end up behind a wall.
+	rageParams.FilterDescendantsInstances = { myChar, rageTarget.model }
+	local pos
+	for _ = 1, rageCfg.wall and 8 or 1 do
+		local ang = math.random() * math.pi * 2
+		pos = tPos + Vector3.new(math.cos(ang) * RAGE_DISTANCE, 0, math.sin(ang) * RAGE_DISTANCE)
+		if not rageCfg.wall then break end
+		local eye = pos + Vector3.new(0, 1.5, 0)
+		if not workspace:Raycast(eye, aim - eye, rageParams) then break end
+	end
+	myHrp.CFrame = CFrame.lookAt(pos, Vector3.new(aim.X, pos.Y, aim.Z))
 	myHrp.AssemblyLinearVelocity = Vector3.zero
 	myHrp.AssemblyAngularVelocity = Vector3.zero
 end)
@@ -1066,9 +1087,8 @@ end)
 -- camera stays on the target's head (runs after the default camera and the aimbot)
 RunService:BindToRenderStep("LuianRageAim", Enum.RenderPriority.Camera.Value + 2, function()
 	if not ((rageOn or voidOn) and RAGE_AIM_CAMERA and rageAtTarget and rageTarget) then return end
-	local head = rageTarget.model:FindFirstChild("Head") or rageTarget.root
 	local cam = workspace.CurrentCamera
-	cam.CFrame = CFrame.lookAt(cam.CFrame.Position, head.Position)
+	cam.CFrame = CFrame.lookAt(cam.CFrame.Position, rageAimPoint(rageTarget))
 end)
 
 ---------------------------------------------------------------- features: autoshoot (triggerbot)
@@ -1425,6 +1445,10 @@ addToggle(rr1, function(on)
 end, false, "ragebot")
 local rr2 = newRow(rageRows, "Distance (studs)", 62)
 addSlider(rr2, 1, 30, RAGE_DISTANCE, function(v) RAGE_DISTANCE = v end, true, "rageDistance")
+local rrWall = newRow(rageRows, "Wall check", 40)
+addToggle(rrWall, function(on) rageCfg.wall = on end, true, "rageWallCheck")
+local rrLead = newRow(rageRows, "Prediction (ms)", 62)
+addSlider(rrLead, 0, 200, 60, function(v) rageCfg.lead = v / 1000 end, true, "ragePrediction")
 local rr3 = newRow(rageRows, "Void spam", 40)
 addToggle(rr3, function(on)
 	voidOn = on
@@ -1479,55 +1503,27 @@ do -- VISUAL tab (scoped so these locals do not count toward the 200-local limit
 	local rows = makePage("VISUAL")
 	local Lighting = game:GetService("Lighting")
 
-	-- gray FPS-boost sky
-	-- solid gray skybox image (gray_sky.png)
-	local GRAY_SKY_IMAGE = "rbxassetid://133975673341991"
-	local hidden, gray, oldShadows = {}, nil, nil
+	-- gray sky: a big gray ball that follows your camera and covers the real sky (no images needed)
+	local skyBall, skyConn
 	addToggle(newRow(rows, "Gray sky", 40), function(on)
 		if on then
-			gray = Instance.new("Sky")
-			for _, face in ipairs({ "Bk", "Dn", "Ft", "Lf", "Rt", "Up" }) do
-				gray["Skybox" .. face] = GRAY_SKY_IMAGE
-			end
-			gray.CelestialBodiesShown = false gray.StarCount = 0
-			gray.Parent = Lighting
-			print("[LuianHUB] gray sky ON")
-			local sky = gray
-			task.spawn(function()
-				game:GetService("ContentProvider"):PreloadAsync({ sky }, function(id, status)
-					print("[LuianHUB] sky image:", id, status.Name)
-				end)
-				task.wait(1)
-				print("[LuianHUB] our sky still in Lighting:", sky.Parent == Lighting)
+			local ball = Instance.new("Part")
+			ball.Name = "LuianGraySky"
+			ball.Anchored = true ball.CanCollide = false ball.CanQuery = false ball.CanTouch = false
+			ball.CastShadow = false ball.Material = Enum.Material.Neon ball.Color = Color3.fromRGB(128, 128, 128)
+			ball.Size = Vector3.new(1900, 1900, 1900)
+			local mesh = Instance.new("SpecialMesh")
+			mesh.MeshType = Enum.MeshType.Sphere
+			mesh.Scale = Vector3.new(-1, 1, 1) -- negative scale turns the ball inside out so you see it from inside
+			mesh.Parent = ball
+			ball.Parent = workspace.CurrentCamera
+			skyBall = ball
+			skyConn = RunService.RenderStepped:Connect(function()
+				ball.CFrame = CFrame.new(workspace.CurrentCamera.CFrame.Position)
 			end)
-			task.spawn(function()
-				local mine = gray
-				while gray == mine do -- keep hiding, in case the game adds its sky back
-					for _, root in ipairs({ Lighting, workspace.Terrain, workspace.CurrentCamera }) do
-						for _, o in ipairs(root:GetDescendants()) do
-							if o ~= mine and (o:IsA("Sky") or o:IsA("Atmosphere") or o:IsA("Clouds")) then
-								table.insert(hidden, { o, o.Parent })
-								o.Parent = nil
-							end
-						end
-					end
-					if mine.Parent ~= Lighting then mine.Parent = Lighting end
-					task.wait(0.5)
-				end
-			end)
-			-- lists very large parts, which may be a cloud or sky dome
-			for _, o in ipairs(workspace:GetDescendants()) do
-				if o:IsA("BasePart") and not o:IsA("Terrain") and math.max(o.Size.X, o.Size.Y, o.Size.Z) >= 1000 then
-					print("[LuianHUB] huge part:", o:GetFullName())
-				end
-			end
-			oldShadows = Lighting.GlobalShadows
-			Lighting.GlobalShadows = false
 		else
-			if gray then gray:Destroy() gray = nil end
-			for _, h in ipairs(hidden) do pcall(function() h[1].Parent = h[2] end) end
-			table.clear(hidden)
-			Lighting.GlobalShadows = oldShadows
+			if skyConn then skyConn:Disconnect() skyConn = nil end
+			if skyBall then skyBall:Destroy() skyBall = nil end
 		end
 	end, false, "graySky")
 
