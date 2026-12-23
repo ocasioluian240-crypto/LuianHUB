@@ -89,6 +89,7 @@ main.GroupTransparency = 1 main.Parent = gui
 corner(main, 12) stroke(main, 0.75)
 local scale = Instance.new("UIScale") scale.Scale = 0.8 scale.Parent = main
 
+do -- background image scope
 -- background image (the anime LuianHUB art, faded so the menu stays readable)
 -- >>> PASTE THE BACKGROUND IMAGE'S IMAGE ID HERE (upload it to Roblox first) <<<
 local BG_IMAGE = "rbxassetid://109810105642825"
@@ -111,6 +112,7 @@ task.spawn(function()
 		end
 	end)
 end)
+end -- end of background scope
 
 -- snowfall layer (behind everything in the window)
 local snow = Instance.new("Frame")
@@ -120,6 +122,7 @@ snow.Size = UDim2.fromScale(1, 1) snow.BackgroundTransparency = 1 snow.ZIndex = 
 local dragBar = Instance.new("Frame")
 dragBar.Size = UDim2.new(1, 0, 0, 52) dragBar.BackgroundTransparency = 1 dragBar.ZIndex = 2 dragBar.Parent = main
 
+do -- sidebar header scope
 -- sidebar divider
 local divider = Instance.new("Frame")
 divider.Position = UDim2.fromOffset(SIDE_W, 0) divider.Size = UDim2.new(0, 1, 1, 0)
@@ -145,6 +148,7 @@ TweenService:Create(titleGrad,
 local hint = label(main, showMobileUI and "Tap LH to hide" or "RightShift to hide", 11, Enum.Font.Gotham, GRAY)
 hint.Position = UDim2.new(0, 18, 1, -34) hint.Size = UDim2.fromOffset(SIDE_W - 24, 20)
 hint.TextXAlignment = Enum.TextXAlignment.Left hint.ZIndex = 4
+end -- end of sidebar header scope
 
 -- live stats (bottom of the sidebar)
 do
@@ -865,7 +869,39 @@ local function refreshFov()
 end
 
 local visCheckOn = false  -- Visual Check: only lock onto players you can see
-local teamCheckOn = false -- Team Check: only lock onto the opposite team
+local teamCheckOn = true -- Team Check: never lock onto (or shoot) your own team, only the opposite team
+
+-- Reads which team a player is on. Works for Roblox Teams, team colors, and games that keep the team in an
+-- attribute or a value ("Team" / "TeamName" / "Side" / "Faction" on the player, its leaderstats, or its character).
+-- Returns a comparable key and a readable name, or nil when the game has no team info for that player.
+local function teamInfo(plr)
+	local TEAM_NAMES = { "Team", "TeamName", "TeamColor", "Side", "Faction", "Squad" }
+	if plr.Team then return "team:" .. plr.Team.Name, plr.Team.Name end
+	if not plr.Neutral then return "color:" .. tostring(plr.TeamColor), tostring(plr.TeamColor) end
+	local places = { plr, plr:FindFirstChild("leaderstats"), plr.Character }
+	for _, src in pairs(places) do -- pairs: the list can contain nil holes
+		if src then
+			for _, n in ipairs(TEAM_NAMES) do
+				local a = src:GetAttribute(n)
+				if a ~= nil then return "attr:" .. tostring(a), tostring(a) end
+				local v = src:FindFirstChild(n)
+				if v and v:IsA("ValueBase") then
+					local val = v.Value
+					if typeof(val) == "Instance" then val = val.Name end
+					if val ~= nil and tostring(val) ~= "" then return "val:" .. tostring(val), tostring(val) end
+				end
+			end
+		end
+	end
+	return nil
+end
+-- true if plr is on your team (only when both of you have team info)
+local function isTeammate(plr)
+	if plr == player then return true end
+	local mine = teamInfo(player)
+	if not mine then return false end
+	return mine == teamInfo(plr)
+end
 
 local rayParams = RaycastParams.new()
 rayParams.FilterType = Enum.RaycastFilterType.Exclude
@@ -911,7 +947,7 @@ RunService:BindToRenderStep("LuianAimAssist", Enum.RenderPriority.Camera.Value +
 	local best, bestDist
 	for _, t in ipairs(getTargets()) do
 		local plr = t.plr -- nil for bots (Team Check only applies to players)
-		if not (plr and teamCheckOn and player.Team and plr.Team == player.Team) then
+		if not (plr and teamCheckOn and isTeammate(plr)) then
 			local char, hum, hrp = t.model, t.hum, t.root
 			if hum and hrp and hum.Health > 0 and (hrp.Position - origin).Magnitude <= MAX_DISTANCE then
 				local aimPart = getAimPart(char, hrp)
@@ -961,7 +997,7 @@ local rageTarget                               -- { model, hum, root, plr } curr
 local function rageStillValid(t)
 	if not t.plr then return false end -- skip bots/NPCs, real players only
 	if not t.model.Parent or not t.root.Parent or t.hum.Health <= 0 then return false end
-	if t.plr and teamCheckOn and player.Team and t.plr.Team == player.Team then return false end
+	if t.plr and teamCheckOn and isTeammate(t.plr) then return false end
 	return true
 end
 
@@ -1095,7 +1131,7 @@ local function targetUnderCrosshair(forceCenter)
 	local hum = model:FindFirstChildOfClass("Humanoid")
 	if not hum or hum.Health <= 0 then return nil end
 	local plr = Players:GetPlayerFromCharacter(model)
-	if plr and teamCheckOn and player.Team and plr.Team == player.Team then return nil end
+	if plr and teamCheckOn and isTeammate(plr) then return nil end
 	return model
 end
 
@@ -1164,7 +1200,31 @@ teamRow.BackgroundTransparency = 1 teamRow.Parent = subGroup
 local teamLbl = label(teamRow, "Team Check", 13, Enum.Font.Gotham, GREY_TXT)
 teamLbl.Position = UDim2.fromOffset(24, 10) teamLbl.Size = UDim2.fromOffset(140, 20)
 teamLbl.TextXAlignment = Enum.TextXAlignment.Left
-addToggle(teamRow, function(on) teamCheckOn = on end, false, "teamCheck")
+addToggle(teamRow, function(on)
+	teamCheckOn = on
+	local r = cfgItems.rageTeamCheck -- keep the RAGEBOT tab's switch in step
+	if r and r.get() ~= on then toastMuted = true r.set(on) toastMuted = false end
+end, true, "teamCheck")
+local teamNote = label(teamRow, "", 11, Enum.Font.Gotham, GRAY)
+teamNote.AnchorPoint = Vector2.new(1, 0) teamNote.Position = UDim2.new(1, -62, 0, 12) teamNote.Size = UDim2.fromOffset(170, 16)
+teamNote.TextXAlignment = Enum.TextXAlignment.Right teamNote.TextTruncate = Enum.TextTruncate.AtEnd
+task.spawn(function()
+	while gui.Parent do
+		if visible then
+			local key, name = teamInfo(player)
+			if not key then
+				teamNote.Text = "No teams in this game"
+			else
+				local n = 0
+				for _, pl in ipairs(Players:GetPlayers()) do
+					if pl ~= player and teamInfo(pl) == key then n += 1 end
+				end
+				teamNote.Text = string.format("You: %s (%d teammate%s)", name, n, n == 1 and "" or "s")
+			end
+		end
+		task.wait(1)
+	end
+end)
 
 -- Aim spot (where the aimbot locks: Head or Torso)
 local spotRow = Instance.new("Frame")
@@ -1374,6 +1434,12 @@ addToggle(rr3, function(on)
 		rageNext = 0
 	end
 end, false, "voidSpam")
+local rr4 = newRow(rageRows, "Team check", 40)
+addToggle(rr4, function(on)
+	teamCheckOn = on
+	local a = cfgItems.teamCheck -- keep the Aimbot dropdown's switch in step
+	if a and a.get() ~= on then toastMuted = true a.set(on) toastMuted = false end
+end, true, "rageTeamCheck")
 
 -- CHARACTER
 local charRows = makePage("CHARACTER")
