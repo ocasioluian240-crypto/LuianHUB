@@ -146,6 +146,61 @@ local hint = label(main, showMobileUI and "Tap LH to hide" or "RightShift to hid
 hint.Position = UDim2.new(0, 18, 1, -34) hint.Size = UDim2.fromOffset(SIDE_W - 24, 20)
 hint.TextXAlignment = Enum.TextXAlignment.Left hint.ZIndex = 4
 
+-- live stats (bottom of the sidebar)
+do
+local statsPanel = Instance.new("Frame")
+statsPanel.Position = UDim2.new(0, 14, 1, -130) statsPanel.Size = UDim2.fromOffset(SIDE_W - 28, 88)
+statsPanel.BackgroundColor3 = ROW statsPanel.BackgroundTransparency = 0.35 statsPanel.ZIndex = 3 statsPanel.Parent = main
+corner(statsPanel, 8) stroke(statsPanel, 0.88)
+local statLabels = {}
+for i, name in ipairs({ "FPS", "PING", "PLAYERS", "ACTIVE" }) do
+	local y = 6 + (i - 1) * 20
+	local k = label(statsPanel, name, 10, Enum.Font.GothamBold, GRAY)
+	k.Position = UDim2.fromOffset(10, y) k.Size = UDim2.fromOffset(60, 18) k.TextXAlignment = Enum.TextXAlignment.Left k.ZIndex = 4
+	local v = label(statsPanel, "-", 12, Enum.Font.GothamBold)
+	v.AnchorPoint = Vector2.new(1, 0) v.Position = UDim2.new(1, -10, 0, y) v.Size = UDim2.fromOffset(70, 18)
+	v.TextXAlignment = Enum.TextXAlignment.Right v.ZIndex = 4
+	statLabels[name] = v
+end
+local fpsSmooth = 60
+RunService.RenderStepped:Connect(function(dt)
+	fpsSmooth += (1 / math.max(dt, 0.001) - fpsSmooth) * 0.05
+end)
+task.spawn(function()
+	while main.Parent do
+		if visible then
+			statLabels.FPS.Text = tostring(math.floor(fpsSmooth + 0.5))
+			local ok, ping = pcall(function() return player:GetNetworkPing() end)
+			statLabels.PING.Text = ok and (math.floor(ping * 1000 + 0.5) .. " ms") or "-"
+			statLabels.PLAYERS.Text = tostring(#Players:GetPlayers())
+			local n = 0
+			for _, item in pairs(cfgItems) do
+				if item.kind == "bool" and item.get() then n += 1 end
+			end
+			statLabels.ACTIVE.Text = tostring(n)
+		end
+		task.wait(0.5)
+	end
+end)
+end -- end of stats scope
+
+-- slowly rotating light along the window border
+do
+	local ms = main:FindFirstChildOfClass("UIStroke")
+	if ms then
+		ms.Transparency = 0.45
+		local g = Instance.new("UIGradient")
+		g.Color = ColorSequence.new({
+			ColorSequenceKeypoint.new(0, WHITE),
+			ColorSequenceKeypoint.new(0.5, Color3.fromRGB(50, 50, 50)),
+			ColorSequenceKeypoint.new(1, WHITE),
+		})
+		g.Parent = ms
+		TweenService:Create(g, TweenInfo.new(6, Enum.EasingStyle.Linear, Enum.EasingDirection.Out, -1), { Rotation = 360 }):Play()
+	end
+end
+
+
 -- tabs
 local tabsFrame = Instance.new("Frame")
 tabsFrame.Position = UDim2.fromOffset(14, 64) tabsFrame.Size = UDim2.fromOffset(SIDE_W - 28, #TAB_NAMES * (TAB_H + TAB_GAP))
@@ -174,26 +229,108 @@ pagesFrame.Size = UDim2.fromOffset(WIN_W - SIDE_W - 32, WIN_H - 28)
 pagesFrame.BackgroundTransparency = 1 pagesFrame.ZIndex = 2 pagesFrame.Parent = main
 
 local pages = {}
+local pageScrollers = {}
 local function makePage(name)
+	local PAGE_DESC = {
+		AIM = "Lock on to targets",
+		TRIGGER = "Fire when you aim at someone",
+		RAGEBOT = "Teleport, aim and shoot",
+		CHARACTER = "Movement and body",
+		ESP = "See players through walls",
+		VISUAL = "World and performance",
+		SETTINGS = "Menu, weapon and configs",
+	}
 	local page = Instance.new("CanvasGroup")
 	page.Size = UDim2.fromScale(1, 1) page.BackgroundTransparency = 1 page.ZIndex = 2
 	page.Visible = false page.GroupTransparency = 1 page.Parent = pagesFrame
 	local t = label(page, name, 18, Enum.Font.GothamBlack)
-	t.Position = UDim2.fromOffset(2, 0) t.Size = UDim2.fromOffset(250, 26) t.TextXAlignment = Enum.TextXAlignment.Left
-	local rowsFrame = Instance.new("Frame")
-	rowsFrame.Position = UDim2.fromOffset(0, 40) rowsFrame.Size = UDim2.new(1, 0, 1, -40)
-	rowsFrame.BackgroundTransparency = 1 rowsFrame.Parent = page
-	local l = Instance.new("UIListLayout") l.Padding = UDim.new(0, 8) l.Parent = rowsFrame
+	t.Position = UDim2.fromOffset(2, -2) t.Size = UDim2.fromOffset(250, 24) t.TextXAlignment = Enum.TextXAlignment.Left
+	local sub = label(page, PAGE_DESC[name] or "", 11, Enum.Font.Gotham, GRAY)
+	sub.Position = UDim2.fromOffset(3, 22) sub.Size = UDim2.fromOffset(250, 14) sub.TextXAlignment = Enum.TextXAlignment.Left
+	-- the rows live in a scrolling area, so long pages (Settings, Aimbot dropdown) never get cut off
+	local rowsFrame = Instance.new("ScrollingFrame")
+	rowsFrame.Position = UDim2.fromOffset(0, 44) rowsFrame.Size = UDim2.new(1, 0, 1, -44)
+	rowsFrame.BackgroundTransparency = 1 rowsFrame.BorderSizePixel = 0
+	rowsFrame.ScrollBarThickness = 3 rowsFrame.ScrollBarImageColor3 = GRAY rowsFrame.ScrollBarImageTransparency = 0.3
+	rowsFrame.CanvasSize = UDim2.new() rowsFrame.AutomaticCanvasSize = Enum.AutomaticSize.Y
+	rowsFrame.ScrollingDirection = Enum.ScrollingDirection.Y rowsFrame.Parent = page
+	local pad = Instance.new("UIPadding") pad.PaddingRight = UDim.new(0, 8) pad.PaddingBottom = UDim.new(0, 8) pad.Parent = rowsFrame
+	local l = Instance.new("UIListLayout") l.Padding = UDim.new(0, 8) l.SortOrder = Enum.SortOrder.LayoutOrder l.Parent = rowsFrame
 	table.insert(pages, page)
+	table.insert(pageScrollers, rowsFrame)
 	return rowsFrame
 end
 
+---------------------------------------------------------------- toasts (small pop-ups when you switch a feature on or off)
+local toastMuted = false -- true while a config is being loaded so it doesn't spam pop-ups
+local toast
+do
+local toastHolder = Instance.new("Frame")
+toastHolder.AnchorPoint = Vector2.new(1, 1) toastHolder.Position = UDim2.new(1, -16, 1, -16)
+toastHolder.Size = UDim2.fromOffset(210, 240) toastHolder.BackgroundTransparency = 1 toastHolder.ZIndex = 20 toastHolder.Parent = gui
+do
+	local l = Instance.new("UIListLayout")
+	l.VerticalAlignment = Enum.VerticalAlignment.Bottom l.HorizontalAlignment = Enum.HorizontalAlignment.Right
+	l.Padding = UDim.new(0, 6) l.SortOrder = Enum.SortOrder.LayoutOrder l.Parent = toastHolder
+end
+local toastCount = 0
+toast = function(text, on)
+	if toastMuted or loading then return end
+	toastCount += 1
+	local t = Instance.new("CanvasGroup")
+	t.LayoutOrder = toastCount t.Size = UDim2.fromOffset(200, 32) t.BackgroundColor3 = BLACK
+	t.GroupTransparency = 1 t.ZIndex = 20 t.Parent = toastHolder
+	corner(t, 8) stroke(t, 0.6)
+	local sc = Instance.new("UIScale") sc.Scale = 0.85 sc.Parent = t
+	local dot = Instance.new("Frame")
+	dot.Position = UDim2.fromOffset(12, 11) dot.Size = UDim2.fromOffset(10, 10) dot.BorderSizePixel = 0
+	dot.BackgroundColor3 = on and WHITE or Color3.fromRGB(70, 70, 70) dot.Parent = t
+	corner(dot, 5)
+	local l = label(t, text, 12, Enum.Font.GothamMedium)
+	l.Position = UDim2.fromOffset(32, 0) l.Size = UDim2.new(1, -40, 1, 0)
+	l.TextXAlignment = Enum.TextXAlignment.Left l.TextTruncate = Enum.TextTruncate.AtEnd
+	tween(t, 0.3, { GroupTransparency = 0 })
+	tween(sc, 0.4, { Scale = 1 }, Enum.EasingStyle.Back)
+	-- keep at most 4 on screen
+	local kids = {}
+	for _, c in ipairs(toastHolder:GetChildren()) do if c:IsA("CanvasGroup") then table.insert(kids, c) end end
+	if #kids > 4 then kids[1]:Destroy() end
+	task.delay(2, function()
+		if not t.Parent then return end
+		tween(t, 0.35, { GroupTransparency = 1 })
+		tween(sc, 0.35, { Scale = 0.9 })
+		task.wait(0.4)
+		t:Destroy()
+	end)
+end
+end -- end of toast scope
+
 ---------------------------------------------------------------- components
+-- small section heading used to group rows inside a page
+local function addSection(parent, text)
+	local f = Instance.new("Frame")
+	f.Size = UDim2.new(1, 0, 0, 20) f.BackgroundTransparency = 1 f.Parent = parent
+	local bar = Instance.new("Frame")
+	bar.Position = UDim2.fromOffset(2, 9) bar.Size = UDim2.fromOffset(12, 2) bar.BackgroundColor3 = WHITE bar.BorderSizePixel = 0 bar.Parent = f
+	local t = label(f, string.upper(text), 10, Enum.Font.GothamBold, GRAY)
+	t.Position = UDim2.fromOffset(20, 0) t.Size = UDim2.new(1, -20, 1, 0) t.TextXAlignment = Enum.TextXAlignment.Left
+	return f
+end
+
 -- asGroup = true makes the row a CanvasGroup so things inside it get clipped (used for dropdowns)
 local function newRow(parent, name, height, asGroup)
 	local row = Instance.new(asGroup and "CanvasGroup" or "Frame")
 	row.Size = UDim2.new(1, 0, 0, height) row.BackgroundColor3 = ROW row.BackgroundTransparency = 0.45
-	row.Parent = parent corner(row, 8) stroke(row, 0.88)
+	row.Parent = parent corner(row, 8)
+	local rowStroke = stroke(row, 0.88)
+	row.MouseEnter:Connect(function()
+		tween(row, 0.2, { BackgroundTransparency = 0.3 })
+		tween(rowStroke, 0.2, { Transparency = 0.6 })
+	end)
+	row.MouseLeave:Connect(function()
+		tween(row, 0.25, { BackgroundTransparency = 0.45 })
+		tween(rowStroke, 0.25, { Transparency = 0.88 })
+	end)
 	local t = label(row, name, 14) t.Position = UDim2.fromOffset(12, 10) t.Size = UDim2.fromOffset(160, 20)
 	t.TextXAlignment = Enum.TextXAlignment.Left
 	return row
@@ -217,6 +354,8 @@ local function addToggle(row, callback, default, key)
 		tween(knob, 0.25, { Position = on and UDim2.fromOffset(23, 3) or UDim2.fromOffset(3, 3), BackgroundColor3 = on and BLACK or GRAY })
 		tween(btn, 0.25, { BackgroundColor3 = on and WHITE or Color3.fromRGB(40, 40, 40) })
 		callback(on)
+		local rl = row:FindFirstChildOfClass("TextLabel")
+		if rl and rl.Text ~= "" then toast(rl.Text .. (on and " on" or " off"), on) end
 	end
 	btn.MouseButton1Click:Connect(function() set(not on) end)
 	local handle = { kind = "bool", get = function() return on end, set = set }
@@ -226,6 +365,10 @@ end
 
 local activeDrag -- slider drag (gets the mouse X)
 local wheelDrag  -- color wheel drag (gets the input position)
+RunService.Heartbeat:Connect(function()
+	local dragging = (activeDrag ~= nil) or (wheelDrag ~= nil)
+	for _, sf in ipairs(pageScrollers) do sf.ScrollingEnabled = not dragging end
+end)
 local function addSlider(row, min, max, default, callback, noToggle, key)
 	local val = label(row, tostring(default), 13, Enum.Font.GothamBold)
 	val.AnchorPoint = Vector2.new(1, 0) val.Position = UDim2.new(1, noToggle and -12 or -62, 0, 10) val.Size = UDim2.fromOffset(50, 20)
@@ -900,9 +1043,27 @@ local triggerParams = RaycastParams.new()
 triggerParams.FilterType = Enum.RaycastFilterType.Exclude
 triggerParams.IgnoreWater = true
 
--- left click: uses mouse1click if your environment has it, otherwise activates the tool you are holding
+-- true if the real mouse cursor is over a button / text box (game UI or this menu)
+local function mouseOverButton()
+	local pg = player:FindFirstChildOfClass("PlayerGui")
+	if not pg then return false end
+	local pos = UIS:GetMouseLocation()
+	local inset = GuiService:GetGuiInset()
+	for _, y in ipairs({ pos.Y, pos.Y - inset.Y }) do
+		for _, obj in ipairs(pg:GetGuiObjectsAtPosition(pos.X, y)) do
+			if obj:IsA("GuiButton") or obj:IsA("TextBox") then return true end
+		end
+	end
+	return false
+end
+
+-- left click. FIX: a real mouse click (mouse1click) lands wherever the cursor is, which is how it used to
+-- click random buttons on screen. It is now only used when the mouse is locked to the screen center
+-- (first person / shift lock, cursor hidden) and never over a button. Otherwise the held tool is activated,
+-- which sends no mouse input at all.
 local function triggerClick()
-	if type(mouse1click) == "function" then
+	if UIS:GetFocusedTextBox() then return end
+	if type(mouse1click) == "function" and UIS.MouseBehavior == Enum.MouseBehavior.LockCenter and not mouseOverButton() then
 		pcall(mouse1click)
 		return
 	end
@@ -912,10 +1073,10 @@ local function triggerClick()
 end
 
 -- the player / bot under the crosshair (or nil)
-local function targetUnderCrosshair()
+local function targetUnderCrosshair(forceCenter)
 	local cam = workspace.CurrentCamera
 	local pos
-	if UIS.MouseBehavior == Enum.MouseBehavior.LockCenter or UIS.TouchEnabled then
+	if forceCenter or UIS.MouseBehavior == Enum.MouseBehavior.LockCenter or UIS.TouchEnabled then
 		local vs = cam.ViewportSize
 		pos = Vector2.new(vs.X / 2, vs.Y / 2)
 	else
@@ -961,7 +1122,7 @@ RunService.Heartbeat:Connect(function()
 	if not (rageOn or voidOn) or not rageAtTarget or visible or loading then return end
 	local now = os.clock()
 	if now - rageShotAt < RAGE_SHOOT_DELAY then return end
-	local model = targetUnderCrosshair()
+	local model = targetUnderCrosshair(true) -- the ragebot keeps the camera on the target, so use the screen center
 	if model and Players:GetPlayerFromCharacter(model) then
 		triggerClick()
 		rageShotAt = now
@@ -969,6 +1130,7 @@ RunService.Heartbeat:Connect(function()
 end)
 
 ---------------------------------------------------------------- pages
+do -- (AIM page scoped so its locals do not count toward the 200-local limit)
 -- AIM (Aimbot toggle with an "FOV circle" dropdown: toggle + visual check + team check + size + color)
 local aimRows = makePage("AIM")
 local AIM_CLOSED, AIM_OPEN = 40, 422
@@ -1177,6 +1339,9 @@ addToggle(aimRow, function(on)
 	refreshFov()
 end, false, "aimbot")
 
+end -- end of AIM page scope
+
+do -- (TRIGGER/RAGEBOT/CHARACTER/ESP pages scoped so its locals do not count toward the 200-local limit)
 -- TRIGGER
 local trigRows = makePage("TRIGGER")
 local tr1 = newRow(trigRows, "Autoshoot", 40)
@@ -1240,6 +1405,8 @@ espRow("2D Box", "box")
 espRow("Skeleton", "skel")
 espRow("Name", "name")
 espRow("Distance", "dist")
+
+end -- end of TRIGGER/RAGEBOT/CHARACTER/ESP pages scope
 
 -- SETTINGS
 do -- VISUAL tab (scoped so these locals do not count toward the 200-local limit)
@@ -1329,18 +1496,7 @@ do -- VISUAL tab (scoped so these locals do not count toward the 200-local limit
 end
 
 local setRows = makePage("SETTINGS")
-do -- Settings has more rows than fit, so it scrolls
-	local scroll = Instance.new("ScrollingFrame")
-	scroll.Size = UDim2.fromScale(1, 1) scroll.BackgroundTransparency = 1 scroll.BorderSizePixel = 0
-	scroll.ScrollBarThickness = 3 scroll.ScrollBarImageColor3 = GRAY
-	scroll.CanvasSize = UDim2.new() scroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
-	scroll.ScrollingDirection = Enum.ScrollingDirection.Y scroll.Parent = setRows
-	local l = Instance.new("UIListLayout") l.Padding = UDim.new(0, 8) l.SortOrder = Enum.SortOrder.LayoutOrder l.Parent = scroll
-	local pad = Instance.new("UIPadding")
-	pad.PaddingTop = UDim.new(0, 1) pad.PaddingBottom = UDim.new(0, 1)
-	pad.PaddingLeft = UDim.new(0, 1) pad.PaddingRight = UDim.new(0, 6) pad.Parent = scroll
-	setRows = scroll
-end
+addSection(setRows, "Interface")
 local rs3 = newRow(setRows, "Menu key", 40)
 local keyLbl = label(rs3, showMobileUI and "LH button" or "RightShift", 13, Enum.Font.Gotham, GRAY)
 keyLbl.AnchorPoint = Vector2.new(1, 0) keyLbl.Position = UDim2.new(1, -12, 0, 10)
@@ -1393,6 +1549,7 @@ do
 		end))
 	end
 
+	addSection(setRows, "Spoofing")
 	local dr = newRow(setRows, "Device spoofer", 62)
 	local note = label(dr, supported and "Off" or "Not supported here", 11, Enum.Font.Gotham, GRAY)
 	note.AnchorPoint = Vector2.new(1, 0) note.Position = UDim2.new(1, -12, 0, 11) note.Size = UDim2.fromOffset(180, 16)
@@ -1436,6 +1593,7 @@ end
 
 ---------------------------------------------------------------- auto respawn + auto loadout
 do
+	addSection(setRows, "Automation")
 	local row = newRow(setRows, "Auto Respawn", 40)
 	local note = label(row, "", 11, Enum.Font.Gotham, GRAY)
 	note.Position = UDim2.fromOffset(120, 12) note.Size = UDim2.new(1, -180, 0, 16)
@@ -1630,6 +1788,177 @@ do
 	end, false, "autoRespawn")
 end
 
+---------------------------------------------------------------- weapon: instant reload + rapid fire (client side)
+do
+	local instantReload, rapidFire = false, false
+
+	local function has(name, list)
+		name = name:lower()
+		for _, w in ipairs(list) do
+			if name:find(w, 1, true) then return true end
+		end
+		return false
+	end
+	-- names the script looks for (games name these values differently, so it matches by words)
+	local AMMO_WORDS = { "ammo", "clip", "mag", "bullet", "round" }
+	local NOT_CURRENT = { "max", "capacity", "size", "total", "reserve", "stored", "spare", "extra", "start", "default", "magnitude" }
+	local MAX_WORDS = { "max", "capacity", "clipsize", "magsize", "magazinesize", "size" }
+	local NOT_MAX = { "reserve", "stored", "spare", "total", "extra", "magnitude" }
+	local RATE_WORDS = { "firerate", "fire_rate", "cooldown", "delay", "interval", "rpm", "rof", "firetime", "shoottime", "shootspeed", "debounce", "attackspeed", "attackrate", "rate" }
+	local DELAY_WORDS = { "delay", "cooldown", "interval", "firetime", "shoottime", "debounce", "wait" }
+	local NOT_RATE = { "reload", "equip", "recoil", "spread", "damage", "range", "ammo", "clip", "mag", "walk", "regen", "heal" }
+	local MODULE_WORDS = { "setting", "config", "stat", "data", "info", "gun", "weapon", "ammo" }
+
+	-- every number the held tool exposes: Number/Int values, attributes, and (setting-like) ModuleScript tables
+	local function scanTool(tool)
+		local out = {}
+		local function add(id, name, get, set)
+			table.insert(out, { id = id, name = name, get = get, set = set })
+		end
+		local function scanTable(t, id, depth, seen)
+			if depth > 2 or seen[t] then return end
+			seen[t] = true
+			for k, v in pairs(t) do
+				if type(k) == "string" then
+					if type(v) == "number" then
+						add(id .. "." .. k, k, function() return rawget(t, k) end, function(x) rawset(t, k, x) end)
+					elseif type(v) == "table" then
+						scanTable(v, id .. "." .. k, depth + 1, seen)
+					end
+				end
+			end
+		end
+		local list = tool:GetDescendants()
+		table.insert(list, tool)
+		for _, inst in ipairs(list) do
+			local base = inst:GetFullName()
+			if inst:IsA("NumberValue") or inst:IsA("IntValue") then
+				add(base, inst.Name, function() return inst.Value end, function(x) inst.Value = x end)
+			end
+			for an, av in pairs(inst:GetAttributes()) do
+				if type(av) == "number" then
+					add(base .. "@" .. an, an, function() return inst:GetAttribute(an) end, function(x) inst:SetAttribute(an, x) end)
+				end
+			end
+			if inst:IsA("ModuleScript") and has(inst.Name, MODULE_WORDS) then
+				local ok, res = pcall(require, inst)
+				if ok and type(res) == "table" then pcall(scanTable, res, base, 0, {}) end
+			end
+		end
+		return out
+	end
+
+	local toolNow, handles, ammoH, maxH, rateH = nil, {}, nil, nil, {}
+	local origRate, maxSeen = {}, {}
+
+	local function classify()
+		ammoH, maxH, rateH = nil, nil, {}
+		local best = 0
+		for _, h in ipairs(handles) do
+			local n = h.name
+			if has(n, AMMO_WORDS) then
+				if not has(n, NOT_CURRENT) then
+					local score = 1
+					if n:lower() == "ammo" then score += 2 end
+					if has(n, { "current", "cur" }) then score += 2 end
+					if score > best then best, ammoH = score, h end
+				elseif has(n, MAX_WORDS) and not has(n, NOT_MAX) and not maxH then
+					maxH = h
+				end
+			end
+			if has(n, RATE_WORDS) and not has(n, NOT_RATE) then table.insert(rateH, h) end
+		end
+	end
+
+	local function restoreRates()
+		for _, e in pairs(origRate) do pcall(e.h.set, e.v) end
+		origRate = {}
+	end
+
+	-- the value that makes the gun fire (almost) without a pause
+	local function rateTarget(name, orig)
+		if has(name, { "rpm", "rof" }) or (not has(name, DELAY_WORDS) and orig >= 1) then
+			return math.max(orig * 100, 100000) -- rounds per minute / second: bigger = faster
+		end
+		return 0.001 -- delay in seconds: smaller = faster
+	end
+
+	-- ui
+	addSection(setRows, "Weapon")
+	local function noteLabel(row)
+		local n = label(row, "No gun held", 11, Enum.Font.Gotham, GRAY)
+		n.AnchorPoint = Vector2.new(1, 0) n.Position = UDim2.new(1, -62, 0, 12) n.Size = UDim2.fromOffset(150, 16)
+		n.TextXAlignment = Enum.TextXAlignment.Right n.TextTruncate = Enum.TextTruncate.AtEnd
+		return n
+	end
+	local irRow = newRow(setRows, "Instant reload", 40)
+	local ammoNote = noteLabel(irRow)
+	addToggle(irRow, function(on) instantReload = on end, false, "instantReload")
+	local rfRow = newRow(setRows, "Rapid fire", 40)
+	local rateNote = noteLabel(rfRow)
+	addToggle(rfRow, function(on)
+		rapidFire = on
+		if not on then restoreRates() end
+	end, false, "rapidFire")
+
+	local lastScan = 0
+	task.spawn(function()
+		while gui.Parent do
+			local char = player.Character
+			local tool = char and char:FindFirstChildOfClass("Tool")
+			if tool ~= toolNow then
+				restoreRates()
+				toolNow, handles, ammoH, maxH, rateH, maxSeen = tool, {}, nil, nil, {}, {}
+				lastScan = 0
+			end
+			if tool and os.clock() - lastScan > 3 then
+				lastScan = os.clock()
+				handles = scanTool(tool)
+				classify()
+			end
+
+			if not tool then
+				ammoNote.Text, rateNote.Text = "No gun held", "No gun held"
+			else
+				-- ammo: read it, remember the biggest value seen, refill when empty
+				if ammoH then
+					local ok, cur = pcall(ammoH.get)
+					if ok and type(cur) == "number" then
+						local full
+						if maxH then
+							local ok2, m = pcall(maxH.get)
+							if ok2 and type(m) == "number" and m > 0 then full = m end
+						end
+						maxSeen[ammoH.id] = math.max(maxSeen[ammoH.id] or 0, cur, full or 0)
+						local target = full or maxSeen[ammoH.id]
+						if instantReload and cur <= 0 and target > 0 then pcall(ammoH.set, target) end
+						ammoNote.Text = string.format("%s: %d/%d", tool.Name, cur, target)
+					end
+				else
+					ammoNote.Text = tool.Name .. ": ammo not found"
+				end
+				-- fire rate: keep the cooldown values at ~0 while Rapid fire is on
+				if #rateH == 0 then
+					rateNote.Text = tool.Name .. ": rate not found"
+				else
+					rateNote.Text = string.format("%s: %d value%s", tool.Name, #rateH, #rateH == 1 and "" or "s")
+					if rapidFire then
+						for _, h in ipairs(rateH) do
+							local ok, cur = pcall(h.get)
+							if ok and type(cur) == "number" then
+								if not origRate[h.id] then origRate[h.id] = { h = h, v = cur } end
+								local want = rateTarget(h.name, origRate[h.id].v)
+								if cur ~= want then pcall(h.set, want) end
+							end
+						end
+					end
+				end
+			end
+			task.wait(0.1)
+		end
+	end)
+end
+
 ---------------------------------------------------------------- configs (save / load / save as autoload / list)
 do
 	local HttpService = game:GetService("HttpService")
@@ -1674,7 +2003,7 @@ do
 					local okc, c = pcall(Color3.fromHex, v)
 					v = okc and c or nil
 				end
-				if v ~= nil then pcall(item.set, v) end
+				if v ~= nil then toastMuted = true pcall(item.set, v) toastMuted = false end
 			end
 		end
 		return true
@@ -1739,6 +2068,7 @@ do
 	end
 
 	-- ui: one card in the Settings page
+	addSection(setRows, "Profiles")
 	local cr = newRow(setRows, "Configs", 200)
 	local baseNote = disk and "Saved as files" or "Session only (no file access)"
 	local status = label(cr, baseNote, 11, Enum.Font.Gotham, GRAY)
@@ -1939,6 +2269,7 @@ do
 	}
 	local copyFn = setclipboard or toclipboard or (syn and syn.write_clipboard)
 
+	addSection(setRows, "Community")
 	local sr = newRow(setRows, "Socials", 36 + #SOCIALS * 30)
 	local note = label(sr, "", 11, Enum.Font.Gotham, GRAY)
 	note.AnchorPoint = Vector2.new(1, 0) note.Position = UDim2.new(1, -12, 0, 11) note.Size = UDim2.fromOffset(200, 16)
