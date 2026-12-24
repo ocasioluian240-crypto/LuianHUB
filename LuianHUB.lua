@@ -38,10 +38,11 @@ local ROW = Color3.fromRGB(16, 16, 16)
 local GRAY = Color3.fromRGB(120, 120, 120)
 local INACTIVE = Color3.fromRGB(150, 150, 150)
 
-local WIN_W, WIN_H = 560, 500
+local WIN_W, WIN_H = 700, 540
 local SIDE_W = 160
-local TAB_NAMES = { "AIM", "TRIGGER", "RAGEBOT", "CHARACTER", "ESP", "VISUAL", "SETTINGS" }
-local TAB_H, TAB_GAP = 36, 6
+local TAB_NAMES = { "AIM", "TRIGGER", "RAGEBOT", "CHARACTER", "ESP", "VISUAL", "MISC", "SETTINGS" }
+local TAB_H, TAB_GAP = 28, 0
+local TAB_W = (WIN_W - 28) / #TAB_NAMES
 
 local visible = true
 local loading = true -- true while the loading screen is up (menu can't be toggled yet)
@@ -86,7 +87,7 @@ local main = Instance.new("CanvasGroup")
 main.AnchorPoint = Vector2.new(0.5, 0.5) main.Position = UDim2.fromScale(0.5, 0.5)
 main.Size = UDim2.fromOffset(WIN_W, WIN_H) main.BackgroundColor3 = BLACK
 main.GroupTransparency = 1 main.Parent = gui
-corner(main, 12) stroke(main, 0.75)
+corner(main, 7) stroke(main, 0.75)
 local scale = Instance.new("UIScale") scale.Scale = 0.8 scale.Parent = main
 
 do -- background image scope
@@ -120,23 +121,21 @@ snow.Size = UDim2.fromScale(1, 1) snow.BackgroundTransparency = 1 snow.ZIndex = 
 
 -- drag handle (top strip of the window)
 local dragBar = Instance.new("Frame")
-dragBar.Size = UDim2.new(1, 0, 0, 52) dragBar.BackgroundTransparency = 1 dragBar.ZIndex = 2 dragBar.Parent = main
+dragBar.Size = UDim2.new(1, 0, 0, 34) dragBar.BackgroundTransparency = 1 dragBar.ZIndex = 2 dragBar.Parent = main
 
-do -- sidebar header scope
--- sidebar divider
-local divider = Instance.new("Frame")
-divider.Position = UDim2.fromOffset(SIDE_W, 0) divider.Size = UDim2.new(0, 1, 1, 0)
-divider.BackgroundColor3 = WHITE divider.BackgroundTransparency = 0.88 divider.BorderSizePixel = 0
+do -- title bar scope
+local divider = Instance.new("Frame") -- line under the tab strip
+divider.Position = UDim2.fromOffset(14, 66) divider.Size = UDim2.new(1, -28, 0, 1)
+divider.BackgroundColor3 = WHITE divider.BackgroundTransparency = 0.82 divider.BorderSizePixel = 0
 divider.ZIndex = 2 divider.Parent = main
 
--- title with a smooth white <-> black colour transition
-local title = label(main, "LuianHUB", 24, Enum.Font.GothamBlack)
-title.Position = UDim2.fromOffset(18, 14) title.Size = UDim2.fromOffset(SIDE_W - 24, 36)
+local title = label(main, "LuianHUB", 17, Enum.Font.GothamBlack)
+title.Position = UDim2.fromOffset(14, 7) title.Size = UDim2.fromOffset(96, 24)
 title.TextXAlignment = Enum.TextXAlignment.Left title.ZIndex = 4
 local titleGrad = Instance.new("UIGradient")
 titleGrad.Color = ColorSequence.new({
 	ColorSequenceKeypoint.new(0, WHITE),
-	ColorSequenceKeypoint.new(1, BLACK),
+	ColorSequenceKeypoint.new(1, Color3.fromRGB(90, 90, 90)),
 })
 titleGrad.Offset = Vector2.new(-1, 0)
 titleGrad.Parent = title
@@ -144,26 +143,25 @@ TweenService:Create(titleGrad,
 	TweenInfo.new(2.6, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true),
 	{ Offset = Vector2.new(1, 0) }):Play()
 
--- hint (bottom of the sidebar)
 local hint = label(main, showMobileUI and "Tap LH to hide" or "RightShift to hide", 11, Enum.Font.Gotham, GRAY)
-hint.Position = UDim2.new(0, 18, 1, -34) hint.Size = UDim2.fromOffset(SIDE_W - 24, 20)
+hint.Position = UDim2.new(0, 14, 1, -24) hint.Size = UDim2.fromOffset(200, 18)
 hint.TextXAlignment = Enum.TextXAlignment.Left hint.ZIndex = 4
 end -- end of sidebar header scope
 
 -- live stats (bottom of the sidebar)
 do
 local statsPanel = Instance.new("Frame")
-statsPanel.Position = UDim2.new(0, 14, 1, -130) statsPanel.Size = UDim2.fromOffset(SIDE_W - 28, 88)
-statsPanel.BackgroundColor3 = ROW statsPanel.BackgroundTransparency = 0.35 statsPanel.ZIndex = 3 statsPanel.Parent = main
-corner(statsPanel, 8) stroke(statsPanel, 0.88)
+statsPanel.AnchorPoint = Vector2.new(1, 1) statsPanel.Position = UDim2.new(1, -14, 1, -6) statsPanel.Size = UDim2.fromOffset(380, 18)
+statsPanel.BackgroundColor3 = ROW statsPanel.BackgroundTransparency = 1 statsPanel.ZIndex = 3 statsPanel.Parent = main
+corner(statsPanel, 8)
 local statLabels = {}
 for i, name in ipairs({ "FPS", "PING", "PLAYERS", "ACTIVE" }) do
-	local y = 6 + (i - 1) * 20
+	local x = (i - 1) * 95
 	local k = label(statsPanel, name, 10, Enum.Font.GothamBold, GRAY)
-	k.Position = UDim2.fromOffset(10, y) k.Size = UDim2.fromOffset(60, 18) k.TextXAlignment = Enum.TextXAlignment.Left k.ZIndex = 4
+	k.Position = UDim2.fromOffset(x, 0) k.Size = UDim2.fromOffset(38, 18) k.TextXAlignment = Enum.TextXAlignment.Left k.ZIndex = 4
 	local v = label(statsPanel, "-", 12, Enum.Font.GothamBold)
-	v.AnchorPoint = Vector2.new(1, 0) v.Position = UDim2.new(1, -10, 0, y) v.Size = UDim2.fromOffset(70, 18)
-	v.TextXAlignment = Enum.TextXAlignment.Right v.ZIndex = 4
+	v.Position = UDim2.fromOffset(x + 38, 0) v.Size = UDim2.fromOffset(54, 18)
+	v.TextXAlignment = Enum.TextXAlignment.Left v.ZIndex = 4
 	statLabels[name] = v
 end
 local fpsSmooth = 60
@@ -205,24 +203,23 @@ do
 end
 
 
--- tabs
+-- tabs (a row of text tabs under the title, the selected one is white with a sliding underline)
 local tabsFrame = Instance.new("Frame")
-tabsFrame.Position = UDim2.fromOffset(14, 64) tabsFrame.Size = UDim2.fromOffset(SIDE_W - 28, #TAB_NAMES * (TAB_H + TAB_GAP))
+tabsFrame.Position = UDim2.fromOffset(14, 36) tabsFrame.Size = UDim2.fromOffset(WIN_W - 28, TAB_H)
 tabsFrame.BackgroundTransparency = 1 tabsFrame.ZIndex = 3 tabsFrame.Parent = main
 
-local indicator = Instance.new("Frame") -- white pill that slides behind the selected tab
-indicator.Size = UDim2.new(1, 0, 0, TAB_H) indicator.BackgroundColor3 = WHITE
-indicator.BorderSizePixel = 0 indicator.ZIndex = 2 indicator.Parent = tabsFrame
-corner(indicator, 8)
+local indicator = Instance.new("Frame")
+indicator.Size = UDim2.fromOffset(TAB_W, 2) indicator.Position = UDim2.fromOffset(0, TAB_H - 2)
+indicator.BackgroundColor3 = WHITE indicator.BorderSizePixel = 0 indicator.ZIndex = 4 indicator.Parent = tabsFrame
 
 local tabs, tabPads = {}, {}
 for i, name in ipairs(TAB_NAMES) do
 	local b = Instance.new("TextButton")
-	b.Position = UDim2.fromOffset(0, (i - 1) * (TAB_H + TAB_GAP)) b.Size = UDim2.new(1, 0, 0, TAB_H)
+	b.Position = UDim2.fromOffset((i - 1) * TAB_W, 0) b.Size = UDim2.fromOffset(TAB_W, TAB_H - 2)
 	b.BackgroundTransparency = 1 b.AutoButtonColor = false b.Text = name
-	b.Font = Enum.Font.GothamBold b.TextSize = 13 b.TextColor3 = (i == 1) and BLACK or INACTIVE
-	b.TextXAlignment = Enum.TextXAlignment.Left b.ZIndex = 3 b.Parent = tabsFrame
-	local pad = Instance.new("UIPadding") pad.PaddingLeft = UDim.new(0, 16) pad.Parent = b
+	b.Font = Enum.Font.GothamBold b.TextSize = 12 b.TextColor3 = (i == 1) and WHITE or INACTIVE
+	b.TextXAlignment = Enum.TextXAlignment.Center b.ZIndex = 3 b.Parent = tabsFrame
+	local pad = Instance.new("UIPadding") pad.PaddingLeft = UDim.new(0, 0) pad.Parent = b
 	tabs[i], tabPads[i] = b, pad
 end
 
@@ -231,7 +228,7 @@ do
 	local tabDots = {}
 	for i, b in ipairs(tabs) do
 		local d = Instance.new("Frame")
-		d.AnchorPoint = Vector2.new(1, 0.5) d.Position = UDim2.new(1, -10, 0.5, 0) d.Size = UDim2.fromOffset(6, 6)
+		d.AnchorPoint = Vector2.new(1, 0.5) d.Position = UDim2.new(1, -8, 0.5, 0) d.Size = UDim2.fromOffset(6, 6)
 		d.BackgroundColor3 = WHITE d.BackgroundTransparency = 1 d.BorderSizePixel = 0 d.ZIndex = 4 d.Parent = b
 		corner(d, 3)
 		tabDots[i] = d
@@ -244,7 +241,7 @@ do
 					if item.kind == "bool" and item.page and item.get() then act[item.page] = true end
 				end
 				for i, d in ipairs(tabDots) do
-					d.BackgroundColor3 = (i == current) and BLACK or WHITE -- dark dot on the white selected tab
+					d.BackgroundColor3 = WHITE -- dark dot on the white selected tab
 					tween(d, 0.25, { BackgroundTransparency = act[i] and 0 or 1 })
 				end
 			end
@@ -255,39 +252,61 @@ end
 
 -- pages area
 local pagesFrame = Instance.new("Frame")
-pagesFrame.Position = UDim2.fromOffset(SIDE_W + 16, 14)
-pagesFrame.Size = UDim2.fromOffset(WIN_W - SIDE_W - 32, WIN_H - 28)
+pagesFrame.Position = UDim2.fromOffset(14, 76)
+pagesFrame.Size = UDim2.fromOffset(WIN_W - 28, WIN_H - 76 - 30)
 pagesFrame.BackgroundTransparency = 1 pagesFrame.ZIndex = 2 pagesFrame.Parent = main
 
 local uiPageIndex = 0 -- index of the page being built (lets toggles remember which tab they belong to)
 local pages = {}
 local pageScrollers = {}
 local function makePage(name)
-	local PAGE_DESC = {
-		AIM = "Lock on to targets",
-		TRIGGER = "Fire when you aim at someone",
-		RAGEBOT = "Teleport, aim and shoot",
-		CHARACTER = "Movement and body",
-		ESP = "See players through walls",
-		VISUAL = "World and performance",
-		SETTINGS = "Menu, weapon and configs",
-	}
 	local page = Instance.new("CanvasGroup")
 	page.Size = UDim2.fromScale(1, 1) page.BackgroundTransparency = 1 page.ZIndex = 2
 	page.Visible = false page.GroupTransparency = 1 page.Parent = pagesFrame
-	local t = label(page, name, 18, Enum.Font.GothamBlack)
-	t.Position = UDim2.fromOffset(2, -2) t.Size = UDim2.fromOffset(250, 24) t.TextXAlignment = Enum.TextXAlignment.Left
-	local sub = label(page, PAGE_DESC[name] or "", 11, Enum.Font.Gotham, GRAY)
-	sub.Position = UDim2.fromOffset(3, 22) sub.Size = UDim2.fromOffset(250, 14) sub.TextXAlignment = Enum.TextXAlignment.Left
-	-- the rows live in a scrolling area, so long pages (Settings, Aimbot dropdown) never get cut off
 	local rowsFrame = Instance.new("ScrollingFrame")
-	rowsFrame.Position = UDim2.fromOffset(0, 44) rowsFrame.Size = UDim2.new(1, 0, 1, -44)
+	rowsFrame.Position = UDim2.fromOffset(0, 0) rowsFrame.Size = UDim2.fromScale(1, 1)
 	rowsFrame.BackgroundTransparency = 1 rowsFrame.BorderSizePixel = 0
 	rowsFrame.ScrollBarThickness = 3 rowsFrame.ScrollBarImageColor3 = GRAY rowsFrame.ScrollBarImageTransparency = 0.3
 	rowsFrame.CanvasSize = UDim2.new() rowsFrame.AutomaticCanvasSize = Enum.AutomaticSize.Y
 	rowsFrame.ScrollingDirection = Enum.ScrollingDirection.Y rowsFrame.Parent = page
 	local pad = Instance.new("UIPadding") pad.PaddingRight = UDim.new(0, 8) pad.PaddingBottom = UDim.new(0, 8) pad.Parent = rowsFrame
 	local l = Instance.new("UIListLayout") l.Padding = UDim.new(0, 8) l.SortOrder = Enum.SortOrder.LayoutOrder l.Parent = rowsFrame
+
+	-- two columns: everything added to the page is moved into the shorter column. A section heading starts a new
+	-- group, and the rows after it stay in the same column until the next heading.
+	local cols = Instance.new("Frame")
+	cols.Name = "Cols" cols.Size = UDim2.new(1, 0, 0, 0) cols.AutomaticSize = Enum.AutomaticSize.Y
+	cols.BackgroundTransparency = 1 cols.Parent = rowsFrame
+	local cl = Instance.new("UIListLayout")
+	cl.FillDirection = Enum.FillDirection.Horizontal cl.Padding = UDim.new(0, 10)
+	cl.SortOrder = Enum.SortOrder.LayoutOrder cl.VerticalAlignment = Enum.VerticalAlignment.Top cl.Parent = cols
+	local function makeCol(n)
+		local c = Instance.new("Frame")
+		c.LayoutOrder = n c.Size = UDim2.new(0.5, -5, 0, 0) c.AutomaticSize = Enum.AutomaticSize.Y
+		c.BackgroundTransparency = 1 c.Parent = cols
+		local ll = Instance.new("UIListLayout") ll.Padding = UDim.new(0, 6) ll.SortOrder = Enum.SortOrder.LayoutOrder ll.Parent = c
+		return c
+	end
+	local colA, colB = makeCol(1), makeCol(2)
+	local hA, hB, cur, grouped, order = 0, 0, nil, false, 0
+	rowsFrame.ChildAdded:Connect(function(c)
+		if c == cols or not c:IsA("GuiObject") then return end
+		order += 1
+		local isSection = c:GetAttribute("LHSection") == true
+		if isSection then grouped = true end
+		local pick
+		if isSection or not grouped or not cur then
+			pick = (hA <= hB) and colA or colB
+			if isSection then cur = pick end
+		else
+			pick = cur
+		end
+		local h = c.Size.Y.Offset + 6
+		if pick == colA then hA += h else hB += h end
+		c.LayoutOrder = order
+		c.Parent = pick
+	end)
+
 	table.insert(pages, page)
 	uiPageIndex = #pages
 	table.insert(pageScrollers, rowsFrame)
@@ -300,7 +319,7 @@ local toast
 do
 local toastHolder = Instance.new("Frame")
 toastHolder.AnchorPoint = Vector2.new(1, 1) toastHolder.Position = UDim2.new(1, -16, 1, -16)
-toastHolder.Size = UDim2.fromOffset(210, 240) toastHolder.BackgroundTransparency = 1 toastHolder.ZIndex = 20 toastHolder.Parent = gui
+toastHolder.Size = UDim2.fromOffset(300, 240) toastHolder.BackgroundTransparency = 1 toastHolder.ZIndex = 20 toastHolder.Parent = gui
 do
 	local l = Instance.new("UIListLayout")
 	l.VerticalAlignment = Enum.VerticalAlignment.Bottom l.HorizontalAlignment = Enum.HorizontalAlignment.Right
@@ -311,7 +330,7 @@ toast = function(text, on)
 	if toastMuted or loading then return end
 	toastCount += 1
 	local t = Instance.new("CanvasGroup")
-	t.LayoutOrder = toastCount t.Size = UDim2.fromOffset(200, 32) t.BackgroundColor3 = BLACK
+	t.LayoutOrder = toastCount t.Size = UDim2.fromOffset(290, 34) t.BackgroundColor3 = BLACK
 	t.GroupTransparency = 1 t.ZIndex = 20 t.Parent = toastHolder
 	corner(t, 8) stroke(t, 0.6)
 	local sc = Instance.new("UIScale") sc.Scale = 0.85 sc.Parent = t
@@ -322,8 +341,12 @@ toast = function(text, on)
 	local l = label(t, text, 12, Enum.Font.GothamMedium)
 	l.Position = UDim2.fromOffset(32, 0) l.Size = UDim2.new(1, -40, 1, 0)
 	l.TextXAlignment = Enum.TextXAlignment.Left l.TextTruncate = Enum.TextTruncate.AtEnd
-	tween(t, 0.3, { GroupTransparency = 0 })
-	tween(sc, 0.4, { Scale = 1 }, Enum.EasingStyle.Back)
+	local pb = Instance.new("Frame")
+		pb.AnchorPoint = Vector2.new(0, 1) pb.Position = UDim2.new(0, 0, 1, 0) pb.Size = UDim2.new(1, 0, 0, 2)
+		pb.BackgroundColor3 = on and WHITE or Color3.fromRGB(70, 70, 70) pb.BorderSizePixel = 0 pb.Parent = t
+		tween(pb, 2, { Size = UDim2.new(0, 0, 0, 2) }, Enum.EasingStyle.Linear)
+		tween(t, 0.3, { GroupTransparency = 0 })
+		tween(sc, 0.4, { Scale = 1 }, Enum.EasingStyle.Back)
 	-- keep at most 4 on screen
 	local kids = {}
 	for _, c in ipairs(toastHolder:GetChildren()) do if c:IsA("CanvasGroup") then table.insert(kids, c) end end
@@ -339,14 +362,18 @@ end
 end -- end of toast scope
 
 ---------------------------------------------------------------- components
--- small section heading used to group rows inside a page
+-- group title: white text with a line that fades out to the right
 local function addSection(parent, text)
 	local f = Instance.new("Frame")
-	f.Size = UDim2.new(1, 0, 0, 20) f.BackgroundTransparency = 1 f.Parent = parent
-	local bar = Instance.new("Frame")
-	bar.Position = UDim2.fromOffset(2, 9) bar.Size = UDim2.fromOffset(12, 2) bar.BackgroundColor3 = WHITE bar.BorderSizePixel = 0 bar.Parent = f
-	local t = label(f, string.upper(text), 10, Enum.Font.GothamBold, GRAY)
-	t.Position = UDim2.fromOffset(20, 0) t.Size = UDim2.new(1, -20, 1, 0) t.TextXAlignment = Enum.TextXAlignment.Left
+	f:SetAttribute("LHSection", true)
+	f.Size = UDim2.new(1, 0, 0, 26) f.BackgroundTransparency = 1 f.Parent = parent
+	local t = label(f, text, 13, Enum.Font.GothamBold)
+	t.Position = UDim2.fromOffset(2, 2) t.Size = UDim2.new(1, -2, 0, 18) t.TextXAlignment = Enum.TextXAlignment.Left
+	local ln = Instance.new("Frame")
+	ln.Position = UDim2.fromOffset(0, 23) ln.Size = UDim2.new(1, 0, 0, 1) ln.BackgroundColor3 = WHITE ln.BorderSizePixel = 0 ln.Parent = f
+	local g = Instance.new("UIGradient")
+	g.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.35), NumberSequenceKeypoint.new(1, 1) })
+	g.Parent = ln
 	return f
 end
 
@@ -354,7 +381,7 @@ end
 local function newRow(parent, name, height, asGroup)
 	local row = Instance.new(asGroup and "CanvasGroup" or "Frame")
 	row.Size = UDim2.new(1, 0, 0, height) row.BackgroundColor3 = ROW row.BackgroundTransparency = 0.45
-	row.Parent = parent corner(row, 8)
+	row.Parent = parent corner(row, 5)
 	local rowStroke = stroke(row, 0.88)
 	row.MouseEnter:Connect(function()
 		tween(row, 0.2, { BackgroundTransparency = 0.3 })
@@ -364,33 +391,50 @@ local function newRow(parent, name, height, asGroup)
 		tween(row, 0.25, { BackgroundTransparency = 0.45 })
 		tween(rowStroke, 0.25, { Transparency = 0.88 })
 	end)
-	local t = label(row, name, 14) t.Position = UDim2.fromOffset(12, 10) t.Size = UDim2.fromOffset(160, 20)
+	local t = label(row, name, 13) t.Position = UDim2.fromOffset(12, 10) t.Size = UDim2.fromOffset(160, 20)
 	t.TextXAlignment = Enum.TextXAlignment.Left
 	return row
 end
 
 local function addToggle(row, callback, default, key)
+	local rl = row:FindFirstChildOfClass("TextLabel")
+	local bx = 12
+	if rl and rl.Text ~= "" then
+		bx = rl.Position.X.Offset
+		rl.Position = UDim2.fromOffset(bx + 24, rl.Position.Y.Offset) -- text moves to the right of the checkbox
+	end
 	local btn = Instance.new("TextButton")
-	btn.AnchorPoint = Vector2.new(1, 0) btn.Position = UDim2.new(1, -12, 0, 10) btn.Size = UDim2.fromOffset(40, 20)
-	btn.BackgroundColor3 = Color3.fromRGB(40, 40, 40) btn.Text = "" btn.AutoButtonColor = false btn.Parent = row
-	corner(btn, 10) stroke(btn, 0.6)
-	local knob = Instance.new("Frame")
-	knob.Size = UDim2.fromOffset(14, 14) knob.Position = UDim2.fromOffset(3, 3) knob.BackgroundColor3 = GRAY knob.Parent = btn
-	corner(knob, 7)
+	btn.Position = UDim2.fromOffset(bx, 12) btn.Size = UDim2.fromOffset(16, 16)
+	btn.BackgroundColor3 = Color3.fromRGB(34, 34, 34) btn.Text = "" btn.AutoButtonColor = false btn.Parent = row
+	corner(btn, 8)
+	local btnStroke = stroke(btn, 0.55)
+	local dot = Instance.new("Frame")
+	dot.AnchorPoint = Vector2.new(0.5, 0.5) dot.Position = UDim2.fromScale(0.5, 0.5) dot.Size = UDim2.fromOffset(0, 0)
+	dot.BackgroundColor3 = BLACK dot.BorderSizePixel = 0 dot.Parent = btn
+	corner(dot, 4)
 	local on = default or false
 	if on then
-		btn.BackgroundColor3 = WHITE knob.Position = UDim2.fromOffset(23, 3) knob.BackgroundColor3 = BLACK
+		btn.BackgroundColor3 = WHITE dot.Size = UDim2.fromOffset(8, 8) btnStroke.Transparency = 0.2
 	end
 	local function set(v)
 		if v == on then return end
 		on = v
-		tween(knob, 0.25, { Position = on and UDim2.fromOffset(23, 3) or UDim2.fromOffset(3, 3), BackgroundColor3 = on and BLACK or GRAY })
-		tween(btn, 0.25, { BackgroundColor3 = on and WHITE or Color3.fromRGB(40, 40, 40) })
+		tween(btn, 0.2, { BackgroundColor3 = on and WHITE or Color3.fromRGB(34, 34, 34) })
+		tween(dot, 0.25, { Size = on and UDim2.fromOffset(8, 8) or UDim2.fromOffset(0, 0) }, Enum.EasingStyle.Back)
+		tween(btnStroke, 0.2, { Transparency = on and 0.2 or 0.55 })
 		callback(on)
-		local rl = row:FindFirstChildOfClass("TextLabel")
 		if rl and rl.Text ~= "" then toast(rl.Text .. (on and " on" or " off"), on) end
 	end
+	btn.MouseButton1Down:Connect(function() tween(btn, 0.08, { Size = UDim2.fromOffset(13, 13), Position = UDim2.fromOffset(bx + 1.5, 13.5) }) end)
+	local function unpress() tween(btn, 0.25, { Size = UDim2.fromOffset(16, 16), Position = UDim2.fromOffset(bx, 12) }, Enum.EasingStyle.Back) end
+	btn.MouseButton1Up:Connect(unpress)
+	btn.MouseLeave:Connect(unpress)
 	btn.MouseButton1Click:Connect(function() set(not on) end)
+	-- clicking the label toggles it too
+	local hitLbl = Instance.new("TextButton")
+	hitLbl.BackgroundTransparency = 1 hitLbl.Text = "" hitLbl.Position = UDim2.fromOffset(bx + 20, 4) hitLbl.Size = UDim2.fromOffset(150, 28)
+	hitLbl.Parent = row
+	hitLbl.Activated:Connect(function() set(not on) end)
 	local handle = { kind = "bool", page = uiPageIndex, get = function() return on end, set = set }
 	if key then cfgItems[key] = handle end
 	return handle
@@ -403,17 +447,17 @@ RunService.Heartbeat:Connect(function()
 	for _, sf in ipairs(pageScrollers) do sf.ScrollingEnabled = not dragging end
 end)
 local function addSlider(row, min, max, default, callback, noToggle, key)
-	local val = label(row, tostring(default), 13, Enum.Font.GothamBold)
-	val.AnchorPoint = Vector2.new(1, 0) val.Position = UDim2.new(1, noToggle and -12 or -62, 0, 10) val.Size = UDim2.fromOffset(50, 20)
-	val.TextXAlignment = Enum.TextXAlignment.Right
-
 	local bar = Instance.new("Frame")
-	bar.Position = UDim2.new(0, 12, 0, 46) bar.Size = UDim2.new(1, -24, 0, 6)
-	bar.BackgroundColor3 = Color3.fromRGB(45, 45, 45) bar.Parent = row corner(bar, 3)
-	local fill = Instance.new("Frame") fill.BackgroundColor3 = WHITE fill.Parent = bar corner(fill, 3)
+	bar.Position = UDim2.new(0, 12, 0, 36) bar.Size = UDim2.new(1, -24, 0, 16)
+	bar.BackgroundColor3 = Color3.fromRGB(38, 38, 38) bar.ClipsDescendants = true bar.Parent = row corner(bar, 4)
+	local fill = Instance.new("Frame") fill.BackgroundColor3 = Color3.fromRGB(215, 215, 215) fill.BorderSizePixel = 0
+	fill.ZIndex = 2 fill.Parent = bar corner(fill, 4)
 	local knob = Instance.new("Frame")
-	knob.AnchorPoint = Vector2.new(0.5, 0.5) knob.Size = UDim2.fromOffset(14, 14) knob.BackgroundColor3 = WHITE
-	knob.Parent = bar corner(knob, 7)
+	knob.AnchorPoint = Vector2.new(0.5, 0.5) knob.Size = UDim2.fromOffset(3, 16) knob.BackgroundColor3 = WHITE
+	knob.BorderSizePixel = 0 knob.ZIndex = 3 knob.Parent = bar
+	local val = label(bar, tostring(default), 12, Enum.Font.GothamBold, WHITE)
+	val.Size = UDim2.fromScale(1, 1) val.TextXAlignment = Enum.TextXAlignment.Center val.ZIndex = 4
+	val.TextStrokeTransparency = 0.4 val.TextStrokeColor3 = BLACK
 
 	local value = default
 	local function setRel(rel, animate)
@@ -425,7 +469,7 @@ local function addSlider(row, min, max, default, callback, noToggle, key)
 		else
 			fill.Size = p.Size knob.Position = UDim2.new(rel, 0, 0.5, 0)
 		end
-		value = v val.Text = tostring(v) callback(v)
+		value = v val.Text = v .. "/" .. max callback(v)
 	end
 	setRel((default - min) / (max - min))
 
@@ -434,7 +478,15 @@ local function addSlider(row, min, max, default, callback, noToggle, key)
 	local function fromX(x) setRel((x - bar.AbsolutePosition.X) / bar.AbsoluteSize.X, true) end
 	hit.InputBegan:Connect(function(i)
 		if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+			tabs.pointer = i
 			activeDrag = fromX fromX(i.Position.X)
+				tween(knob, 0.15, { Size = UDim2.fromOffset(5, 16) })
+				tween(val, 0.15, { TextSize = 14 })
+				task.spawn(function()
+					while activeDrag == fromX do task.wait() end
+					tween(knob, 0.25, { Size = UDim2.fromOffset(3, 16) })
+					tween(val, 0.25, { TextSize = 12 })
+				end)
 		end
 	end)
 	local handle = {
@@ -457,7 +509,7 @@ local function addColorDropdown(row, default, callback, key)
 	local rad = WHEEL / 2
 
 	local sw = Instance.new("TextButton")
-	sw.AnchorPoint = Vector2.new(1, 0) sw.Position = UDim2.new(1, -62, 0, 10) sw.Size = UDim2.fromOffset(20, 20)
+	sw.AnchorPoint = Vector2.new(1, 0) sw.Position = UDim2.new(1, -12, 0, 10) sw.Size = UDim2.fromOffset(20, 20)
 	sw.BackgroundColor3 = default sw.Text = "" sw.AutoButtonColor = false sw.Parent = row
 	corner(sw, 6) stroke(sw, 0.4)
 
@@ -532,6 +584,7 @@ local function addColorDropdown(row, default, callback, key)
 	hit.BackgroundTransparency = 1 hit.Text = "" hit.Size = UDim2.fromScale(1, 1) hit.ZIndex = 5 hit.Parent = wheelHolder
 	hit.InputBegan:Connect(function(i)
 		if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+			tabs.pointer = i
 			wheelDrag = pickWheel
 			pickWheel(i.Position)
 		end
@@ -933,12 +986,103 @@ local function refreshFov()
 end
 
 local visCheckOn = true   -- Wall Check: the Aimbot only locks onto players you can see, and the Ragebot only uses spots with a clear line to the head
+local scanColorsNow
 local teamCheckOn = true -- Team Check: never lock onto (or shoot) your own team, only the opposite team
 
 -- Reads which team a player is on. It looks at, in this order: Roblox Teams / team color, attributes and values
 -- (Team, TeamName, TeamId, Side, Faction, Squad...) on the player, leaderstats, character and humanoid, and finally
 -- whether the character sits in its own team folder (workspace.Purple / workspace.Yellow).
 -- Returns a comparable key and a readable name, or nil when the game gives no team info for that player.
+local colorCache = {}
+local HUE_NAMES = { [0] = "red", "orange", "yellow", "lime", "green", "mint", "cyan", "sky", "blue", "purple", "magenta", "pink" }
+do
+	local function hueOf(c)
+		local h, sat, v = c:ToHSV()
+		if sat < 0.35 or v < 0.25 then return nil end
+		return math.floor(h * 12 + 0.5) % 12
+	end
+	local function guiHue(g)
+		if not g:IsA("GuiObject") then return nil end
+		if g.BackgroundTransparency < 0.9 then
+			local k = hueOf(g.BackgroundColor3)
+			if k then return k end
+		end
+		local st = g:FindFirstChildOfClass("UIStroke")
+		if st and st.Transparency < 0.9 then
+			local k = hueOf(st.Color)
+			if k then return k end
+		end
+		if (g:IsA("ImageLabel") or g:IsA("ImageButton")) and g.ImageTransparency < 0.9 then
+			local k = hueOf(g.ImageColor3)
+			if k then return k end
+		end
+		return nil
+	end
+	local function inOurGui(o)
+		return o:IsDescendantOf(gui) or o:FindFirstAncestor("LuianHUBLoader") ~= nil
+	end
+	local function charHue(plr)
+		local char = plr.Character
+		if not char then return nil end
+		for _, d in ipairs(char:GetChildren()) do
+			if d:IsA("Highlight") and d.Name ~= "LuianESP" then
+				return hueOf(d.OutlineColor) or hueOf(d.FillColor)
+			end
+		end
+		local head = char:FindFirstChild("Head")
+		if head then
+			for _, d in ipairs(head:GetChildren()) do
+				if d:IsA("BillboardGui") then
+					for _, g in ipairs(d:GetDescendants()) do
+						local k = guiHue(g)
+						if not k and (g:IsA("TextLabel") or g:IsA("TextButton")) then k = hueOf(g.TextColor3) end
+						if k then return k end
+					end
+				end
+			end
+		end
+		return nil
+	end
+	local function scan()
+		local byText = {}
+		local n = 0
+		for _, o in ipairs(player.PlayerGui:GetDescendants()) do
+			n += 1
+			if n % 600 == 0 then task.wait() end
+			if o:IsA("TextLabel") and o.Text ~= "" and #o.Text < 40 and not inOurGui(o) then
+				local key = string.lower(o.Text)
+				byText[key] = byText[key] or o
+			end
+		end
+		local out = {}
+		for _, pl in ipairs(Players:GetPlayers()) do
+			local k = charHue(pl)
+			if not k then
+				local l = byText[string.lower(pl.Name)] or byText[string.lower(pl.DisplayName)]
+				if l then
+					local node = l
+					for _ = 1, 7 do
+						if not node or node == player.PlayerGui then break end
+						k = guiHue(node)
+						if k then break end
+						node = node.Parent
+					end
+					if not k then k = hueOf(l.TextColor3) end
+				end
+			end
+			out[pl] = k
+		end
+		colorCache = out
+	end
+	task.spawn(function()
+		while gui.Parent do
+			pcall(scan)
+			task.wait(2)
+		end
+	end)
+	scanColorsNow = function() pcall(scan) end
+end
+
 local function teamInfo(plr)
 	local TEAM_NAMES = { "Team", "TeamName", "TeamColor", "TeamColour", "TeamId", "TeamID", "TeamNumber", "Side", "Faction", "Squad" }
 	-- same team color = same team (Roblox Teams and plain TeamColor games both set TeamColor)
@@ -963,6 +1107,8 @@ local function teamInfo(plr)
 			end
 		end
 	end
+	local hue = colorCache[plr]
+	if hue then return "hue:" .. hue, "the " .. HUE_NAMES[hue] .. " team" end
 	local par = char and char.Parent
 	if par and par ~= workspace and (par:IsA("Folder") or par:IsA("Model")) then
 		return "folder:" .. par:GetFullName(), par.Name
@@ -984,7 +1130,7 @@ local function refreshTeams()
 		end
 	end
 	-- the folder guess is the weakest signal: if it says EVERYONE is on your team, it is not reading teams
-	local trust = mine ~= nil and not (mine:sub(1, 7) == "folder:" and others >= 2 and same == others)
+	local trust = mine ~= nil and not ((mine:sub(1, 7) == "folder:" or mine:sub(1, 4) == "hue:") and others >= 2 and same == others)
 	local cache = {}
 	for pl, k in pairs(keys) do
 		cache[pl] = (manualTeam[pl.UserId] == true) or (trust and k ~= nil and k == mine)
@@ -997,6 +1143,17 @@ task.spawn(function()
 		task.wait(0.25)
 	end
 end)
+local function announceTeam()
+	task.spawn(function()
+		if scanColorsNow then scanColorsNow() end
+		refreshTeams()
+		local key, name = teamInfo(player)
+		local n = 0
+		for _, v in pairs(teamCache) do if v then n += 1 end end
+		if key then toast(string.format("You are on %s - %d teammate%s", name, n, n == 1 and "" or "s"), true)
+		else toast("No team colour found - mark mates in Settings", false) end
+	end)
+end
 -- true if plr is on your team (auto-detected or marked by you)
 local function isTeammate(plr)
 	if plr == player then return true end
@@ -1093,7 +1250,7 @@ local rageHome                                 -- CFrame of where you were befor
 local rageAtTarget = false
 local rageNext = 0                             -- (kept for the toggle code)
 local rageTarget                               -- { model, hum, root, plr } currently being chased
-local rageCfg = { lead = 0.06, rate = 60, hp = false, lastAng = 0, hopAt = 0 }   -- wall = only use spots with a clear line to the head, lead = prediction in seconds
+local rageCfg = { lead = 0.06, rate = 60, hp = false, lastDir = nil, hopAt = 0 }   -- wall = only use spots with a clear line to the head, lead = prediction in seconds
 local rageParams = RaycastParams.new()
 rageParams.FilterType = Enum.RaycastFilterType.Exclude
 rageParams.IgnoreWater = true
@@ -1181,25 +1338,36 @@ RunService.Heartbeat:Connect(function()
 	end
 	rageCfg.hopAt = now + 1 / rageCfg.rate
 
-	-- blink to a random spot around the target. Every hop goes to a different side (never next to the
-	-- last one), at a random distance and height, so it jumps around instead of circling. With Wall check
-	-- on, spots without a clear line to the head are skipped.
+	-- blink to a random spot in 3D around the target: above, below, beside, diagonal. Every hop is a new random
+	-- direction that points somewhere different from the last one (so it never circles), at a random distance.
+	-- Spots under the floor are skipped, and with Wall check on so are spots without a clear line to the head.
 	rageParams.FilterDescendantsInstances = { myChar, rageTarget.model }
-	local pos, ang
-	for attempt = 1, 10 do
-		local a = math.random() * math.pi * 2
-		local diff = math.abs((a - rageCfg.lastAng + math.pi) % (math.pi * 2) - math.pi)
-		if diff >= 0.9 or attempt >= 9 then
-			local r = RAGE_DISTANCE * (0.7 + math.random() * 0.6)
-			local cand = tPos + Vector3.new(math.cos(a) * r, -0.5 + math.random() * 2.5, math.sin(a) * r)
-			pos, ang = cand, a
-			if not visCheckOn then break end
-			local eye = cand + Vector3.new(0, 1.5, 0)
-			if not workspace:Raycast(eye, aim - eye, rageParams) then break end
+	local ground = workspace:Raycast(tPos, Vector3.new(0, -80, 0), rageParams)
+	local floorY = ground and ground.Position.Y or -math.huge
+	local pos, dir
+	for attempt = 1, 12 do
+		local roll = math.random()
+		local el
+		if roll < 0.30 then el = 0.5 + math.random() * 1.0
+		elseif roll < 0.45 then el = -(0.4 + math.random() * 0.9)
+		else el = (math.random() - 0.5) * 0.7 end
+		local az = math.random() * math.pi * 2
+		local d = Vector3.new(math.cos(az) * math.cos(el), math.sin(el), math.sin(az) * math.cos(el))
+		local last = rageCfg.lastDir
+		if not last or d:Dot(last) < 0.45 or attempt >= 10 then
+			local r = RAGE_DISTANCE * (0.6 + math.random() * 0.8)
+			local cand = tPos + d * r
+			if cand.Y > floorY + 3 or attempt >= 11 then
+				pos, dir = cand, d
+				if not visCheckOn then break end
+				local eye = cand + Vector3.new(0, 1.5, 0)
+				if not workspace:Raycast(eye, aim - eye, rageParams) then break end
+			end
 		end
 	end
-	rageCfg.lastAng = ang
-	myHrp.CFrame = CFrame.lookAt(pos, Vector3.new(aim.X, pos.Y, aim.Z))
+	if not pos then pos = tPos + Vector3.new(0, RAGE_DISTANCE, 0) dir = Vector3.yAxis end
+	rageCfg.lastDir = dir
+	myHrp.CFrame = CFrame.lookAt(pos, aim)
 	myHrp.AssemblyLinearVelocity = Vector3.zero
 	myHrp.AssemblyAngularVelocity = Vector3.zero
 end)
@@ -1309,45 +1477,22 @@ end)
 do -- (AIM page scoped so its locals do not count toward the 200-local limit)
 -- AIM (Aimbot toggle with an "FOV circle" dropdown: toggle + visual check + team check + size + color)
 local aimRows = makePage("AIM")
-local AIM_CLOSED, AIM_OPEN = 40, 422
-local aimRow = newRow(aimRows, "Aimbot", AIM_CLOSED, true)
-local GREY_TXT = Color3.fromRGB(200, 200, 200)
+addSection(aimRows, "Aimbot")
+addToggle(newRow(aimRows, "Aimbot", 40), function(on)
+	aimOn = on
+	refreshFov()
+end, false, "aimbot")
 
-local subGroup = Instance.new("CanvasGroup")
-subGroup.Position = UDim2.fromOffset(0, 44) subGroup.Size = UDim2.new(1, 0, 0, 378)
-subGroup.BackgroundTransparency = 1 subGroup.GroupTransparency = 1 subGroup.Parent = aimRow
-local sep = Instance.new("Frame")
-sep.Position = UDim2.fromOffset(12, 0) sep.Size = UDim2.new(1, -24, 0, 1)
-sep.BackgroundColor3 = WHITE sep.BackgroundTransparency = 0.9 sep.BorderSizePixel = 0 sep.Parent = subGroup
-local subLbl = label(subGroup, "FOV circle", 13, Enum.Font.Gotham, GREY_TXT)
-subLbl.Position = UDim2.fromOffset(24, 10) subLbl.Size = UDim2.fromOffset(140, 20)
-subLbl.TextXAlignment = Enum.TextXAlignment.Left
-addToggle(subGroup, function(on) fovOn = on refreshFov() end, false, "fovCircle")
-
--- Visual Check (only lock onto players you can actually see)
-local visRow = Instance.new("Frame")
-visRow.Position = UDim2.fromOffset(0, 36) visRow.Size = UDim2.new(1, 0, 0, 36)
-visRow.BackgroundTransparency = 1 visRow.Parent = subGroup
-local visLbl = label(visRow, "Wall Check", 13, Enum.Font.Gotham, GREY_TXT)
-visLbl.Position = UDim2.fromOffset(24, 10) visLbl.Size = UDim2.fromOffset(140, 20)
-visLbl.TextXAlignment = Enum.TextXAlignment.Left
-addToggle(visRow, function(on) visCheckOn = on end, true, "visCheck")
-
--- Team Check (only lock onto players on the opposite team)
-local teamRow = Instance.new("Frame")
-teamRow.Position = UDim2.fromOffset(0, 72) teamRow.Size = UDim2.new(1, 0, 0, 36)
-teamRow.BackgroundTransparency = 1 teamRow.Parent = subGroup
-local teamLbl = label(teamRow, "Team Check", 13, Enum.Font.Gotham, GREY_TXT)
-teamLbl.Position = UDim2.fromOffset(24, 10) teamLbl.Size = UDim2.fromOffset(140, 20)
-teamLbl.TextXAlignment = Enum.TextXAlignment.Left
-addToggle(teamRow, function(on)
+local ar2 = newRow(aimRows, "Team check", 40)
+addToggle(ar2, function(on)
 	teamCheckOn = on
+	if on and not toastMuted then task.delay(0.35, announceTeam) end
 	local r = cfgItems.rageTeamCheck -- keep the RAGEBOT tab's switch in step
 	if r and r.get() ~= on then toastMuted = true r.set(on) toastMuted = false end
 end, true, "teamCheck")
-local teamNote = label(teamRow, "", 11, Enum.Font.Gotham, GRAY)
-teamNote.AnchorPoint = Vector2.new(1, 0) teamNote.Position = UDim2.new(1, -62, 0, 12) teamNote.Size = UDim2.fromOffset(170, 16)
-teamNote.TextXAlignment = Enum.TextXAlignment.Right teamNote.TextTruncate = Enum.TextTruncate.AtEnd
+local teamNote = label(newRow(aimRows, "", 24), "", 11, Enum.Font.Gotham, GRAY)
+teamNote.Position = UDim2.fromOffset(12, 4) teamNote.Size = UDim2.new(1, -24, 0, 16)
+teamNote.TextXAlignment = Enum.TextXAlignment.Left teamNote.TextTruncate = Enum.TextTruncate.AtEnd
 task.spawn(function()
 	while gui.Parent do
 		if visible then
@@ -1364,14 +1509,10 @@ task.spawn(function()
 	end
 end)
 
--- Aim spot (where the aimbot locks: Head or Torso)
-local spotRow = Instance.new("Frame")
-spotRow.Position = UDim2.fromOffset(0, 108) spotRow.Size = UDim2.new(1, 0, 0, 36)
-spotRow.BackgroundTransparency = 1 spotRow.Parent = subGroup
-local spotLbl = label(spotRow, "Aim spot", 13, Enum.Font.Gotham, GREY_TXT)
-spotLbl.Position = UDim2.fromOffset(24, 10) spotLbl.Size = UDim2.fromOffset(140, 20)
-spotLbl.TextXAlignment = Enum.TextXAlignment.Left
+addToggle(newRow(aimRows, "Wall check", 40), function(on) visCheckOn = on end, true, "visCheck")
 
+-- Aim spot (where the aimbot locks: Head or Torso)
+local spotRow = newRow(aimRows, "Aim spot", 40)
 local spotBtns = {}
 local function setSpot(name)
 	aimSpot = name
@@ -1385,7 +1526,7 @@ local function spotButton(name, xOff)
 	b.AnchorPoint = Vector2.new(1, 0) b.Position = UDim2.new(1, xOff, 0, 9) b.Size = UDim2.fromOffset(58, 22)
 	b.BackgroundColor3 = Color3.fromRGB(40, 40, 40) b.AutoButtonColor = false b.Text = name
 	b.Font = Enum.Font.GothamBold b.TextSize = 12 b.TextColor3 = INACTIVE b.Parent = spotRow
-	corner(b, 6) stroke(b, 0.6)
+	corner(b, 5) stroke(b, 0.6)
 	b.Activated:Connect(function() setSpot(name) end)
 	spotBtns[name] = b
 end
@@ -1399,149 +1540,23 @@ cfgItems.aimSpot = {
 }
 
 -- smoothness (0 = instant lock, 100 = smoothest)
-local smoothRow = Instance.new("Frame")
-smoothRow.Position = UDim2.fromOffset(0, 144) smoothRow.Size = UDim2.new(1, 0, 0, 62)
-smoothRow.BackgroundTransparency = 1 smoothRow.Parent = subGroup
-local smoothLbl = label(smoothRow, "Smoothness", 13, Enum.Font.Gotham, GREY_TXT)
-smoothLbl.Position = UDim2.fromOffset(24, 10) smoothLbl.Size = UDim2.fromOffset(140, 20)
-smoothLbl.TextXAlignment = Enum.TextXAlignment.Left
-addSlider(smoothRow, 0, 100, 0, function(v) aimSmooth = v end, true, "aimSmooth")
+addSlider(newRow(aimRows, "Smoothness", 62), 0, 100, 0, function(v) aimSmooth = v end, true, "aimSmooth")
 
--- circle size (10-150)
-local sizeRow = Instance.new("Frame")
-sizeRow.Position = UDim2.fromOffset(0, 206) sizeRow.Size = UDim2.new(1, 0, 0, 62)
-sizeRow.BackgroundTransparency = 1 sizeRow.Parent = subGroup
-local sizeLbl = label(sizeRow, "Circle size", 13, Enum.Font.Gotham, GREY_TXT)
-sizeLbl.Position = UDim2.fromOffset(24, 10) sizeLbl.Size = UDim2.fromOffset(140, 20)
-sizeLbl.TextXAlignment = Enum.TextXAlignment.Left
-addSlider(sizeRow, 10, 150, FOV_RADIUS, function(v)
+addSection(aimRows, "FOV circle")
+addToggle(newRow(aimRows, "FOV circle", 40), function(on) fovOn = on refreshFov() end, false, "fovCircle")
+addSlider(newRow(aimRows, "Circle size", 62), 10, 150, FOV_RADIUS, function(v)
 	FOV_RADIUS = v
 	fovCircle.Size = UDim2.fromOffset(v * 2, v * 2)
 end, true, "fovSize")
-
--- circle color (wheel + brightness)
-local fovHue, fovSat, fovVal = 0, 0, 1 -- starts white
-local WHEEL, SEGMENTS = 76, 90
-
-local colorRow = Instance.new("Frame")
-colorRow.Position = UDim2.fromOffset(0, 268) colorRow.Size = UDim2.new(1, 0, 0, 110)
-colorRow.BackgroundTransparency = 1 colorRow.Parent = subGroup
-local colorLbl = label(colorRow, "Circle color", 13, Enum.Font.Gotham, GREY_TXT)
-colorLbl.Position = UDim2.fromOffset(24, 4) colorLbl.Size = UDim2.fromOffset(140, 20)
-colorLbl.TextXAlignment = Enum.TextXAlignment.Left
-
-local wheelHolder = Instance.new("Frame")
-wheelHolder.Position = UDim2.fromOffset(24, 28) wheelHolder.Size = UDim2.fromOffset(WHEEL, WHEEL)
-wheelHolder.BackgroundTransparency = 1 wheelHolder.Parent = colorRow
-local wheelGroup = Instance.new("CanvasGroup") -- clips the wedges into a circle
-wheelGroup.Size = UDim2.fromScale(1, 1) wheelGroup.BackgroundTransparency = 1 wheelGroup.Parent = wheelHolder
-corner(wheelGroup, WHEEL / 2)
-
--- wheel = rotated wedges, white at the centre fading to the hue at the edge (no image assets needed)
-local rad = WHEEL / 2
-for i = 0, SEGMENTS - 1 do
-	local ang = (i + 0.5) / SEGMENTS * 360
-	local a = math.rad(ang)
-	local w = Instance.new("Frame")
-	w.AnchorPoint = Vector2.new(0.5, 0.5)
-	w.Position = UDim2.fromOffset(rad + math.cos(a) * rad / 2, rad + math.sin(a) * rad / 2)
-	w.Size = UDim2.fromOffset(rad + 2, math.ceil(2 * math.pi * rad / SEGMENTS) + 2)
-	w.Rotation = ang w.BorderSizePixel = 0 w.BackgroundColor3 = WHITE w.Parent = wheelGroup
-	local g = Instance.new("UIGradient")
-	g.Color = ColorSequence.new(WHITE, Color3.fromHSV(ang / 360, 1, 1))
-	g.Parent = w
-end
-local dimmer = Instance.new("Frame") -- black overlay, driven by the brightness slider
-dimmer.Size = UDim2.fromScale(1, 1) dimmer.BackgroundColor3 = BLACK dimmer.BackgroundTransparency = 1
-dimmer.BorderSizePixel = 0 dimmer.ZIndex = 2 dimmer.Parent = wheelGroup
-
-local wheelKnob = Instance.new("Frame")
-wheelKnob.AnchorPoint = Vector2.new(0.5, 0.5) wheelKnob.Position = UDim2.fromScale(0.5, 0.5)
-wheelKnob.Size = UDim2.fromOffset(10, 10) wheelKnob.BackgroundColor3 = WHITE wheelKnob.ZIndex = 3
-wheelKnob.Parent = wheelHolder
-corner(wheelKnob, 5) stroke(wheelKnob, 0).Color = BLACK
-
-local swatch = Instance.new("Frame")
-swatch.Position = UDim2.fromOffset(122, 88) swatch.Size = UDim2.fromOffset(16, 16)
-swatch.BackgroundColor3 = WHITE swatch.Parent = colorRow
-corner(swatch, 4) stroke(swatch, 0.5)
-local hexLbl = label(colorRow, "#FFFFFF", 12, Enum.Font.Code, GRAY)
-hexLbl.Position = UDim2.fromOffset(146, 86) hexLbl.Size = UDim2.fromOffset(80, 20)
-hexLbl.TextXAlignment = Enum.TextXAlignment.Left
-
-local function applyColor()
-	local c = Color3.fromHSV(fovHue, fovSat, fovVal)
-	fovStroke.Color = c
-	swatch.BackgroundColor3 = c
-	hexLbl.Text = "#" .. string.upper(c:ToHex())
-	dimmer.BackgroundTransparency = fovVal
-end
-
-local brightRow = Instance.new("Frame")
-brightRow.Position = UDim2.fromOffset(110, 20) brightRow.Size = UDim2.new(1, -110, 0, 62)
-brightRow.BackgroundTransparency = 1 brightRow.Parent = colorRow
-local brightLbl = label(brightRow, "Brightness", 12, Enum.Font.Gotham, GRAY)
-brightLbl.Position = UDim2.fromOffset(12, 10) brightLbl.Size = UDim2.fromOffset(100, 20)
-brightLbl.TextXAlignment = Enum.TextXAlignment.Left
-local fovBright = addSlider(brightRow, 0, 100, 100, function(v) fovVal = v / 100 applyColor() end, true)
-
-local function pickWheel(pos)
-	local inset = GuiService:GetGuiInset()
-	local center = wheelHolder.AbsolutePosition + wheelHolder.AbsoluteSize / 2
-	local radius = wheelHolder.AbsoluteSize.X / 2
-	local dx, dy = pos.X - center.X, pos.Y + inset.Y - center.Y
-	local d = math.min(math.sqrt(dx * dx + dy * dy), radius)
-	fovHue = (math.atan2(dy, dx) % (2 * math.pi)) / (2 * math.pi)
-	fovSat = d / radius
-	local a = fovHue * 2 * math.pi
-	wheelKnob.Position = UDim2.fromScale(0.5 + math.cos(a) * fovSat / 2, 0.5 + math.sin(a) * fovSat / 2)
-	applyColor()
-end
-local wheelHit = Instance.new("TextButton")
-wheelHit.BackgroundTransparency = 1 wheelHit.Text = "" wheelHit.Size = UDim2.fromScale(1, 1)
-wheelHit.ZIndex = 5 wheelHit.Parent = wheelHolder
-wheelHit.InputBegan:Connect(function(i)
-	if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
-		wheelDrag = pickWheel
-		pickWheel(i.Position)
-	end
-end)
-
-cfgItems.fovColor = {
-	kind = "color",
-	get = function() return Color3.fromHSV(fovHue, fovSat, fovVal) end,
-	set = function(c)
-		fovHue, fovSat, fovVal = c:ToHSV()
-		local a = fovHue * 2 * math.pi
-		wheelKnob.Position = UDim2.fromScale(0.5 + math.cos(a) * fovSat / 2, 0.5 + math.sin(a) * fovSat / 2)
-		fovBright.set(math.floor(fovVal * 100 + 0.5))
-		applyColor()
-	end,
-}
-
-local aimOpen = false
-local function setAimDropdown(open)
-	if open == aimOpen then return end
-	aimOpen = open
-	tween(aimRow, 0.45, { Size = UDim2.new(1, 0, 0, open and AIM_OPEN or AIM_CLOSED) })
-	if open then
-		task.delay(0.15, function() if aimOpen then tween(subGroup, 0.3, { GroupTransparency = 0 }) end end)
-	else
-		tween(subGroup, 0.15, { GroupTransparency = 1 })
-	end
-end
-
-addToggle(aimRow, function(on)
-	aimOn = on
-	setAimDropdown(on)
-	refreshFov()
-end, false, "aimbot")
+local fovColorRow = newRow(aimRows, "Circle color", ESP_CLOSED, true)
+addColorDropdown(fovColorRow, WHITE, function(c) fovStroke.Color = c end, "fovColor")
 
 end -- end of AIM page scope
 
 do -- (TRIGGER/RAGEBOT/CHARACTER/ESP pages scoped so its locals do not count toward the 200-local limit)
 -- TRIGGER
 local trigRows = makePage("TRIGGER")
+addSection(trigRows, "Autoshoot")
 local tr1 = newRow(trigRows, "Autoshoot", 40)
 addToggle(tr1, function(on)
 	triggerOn = on
@@ -1606,6 +1621,7 @@ addSlider(rrLead, 0, 200, 60, function(v) rageCfg.lead = v / 1000 end, true, "ra
 local rr4 = newRow(rageRows, "Team check", 40)
 addToggle(rr4, function(on)
 	teamCheckOn = on
+	if on and not toastMuted then task.delay(0.35, announceTeam) end
 	local a = cfgItems.teamCheck -- keep the Aimbot dropdown's switch in step
 	if a and a.get() ~= on then toastMuted = true a.set(on) toastMuted = false end
 end, true, "rageTeamCheck")
@@ -1652,29 +1668,41 @@ end -- end of TRIGGER/RAGEBOT/CHARACTER/ESP pages scope
 -- SETTINGS
 do -- VISUAL tab (scoped so these locals do not count toward the 200-local limit)
 	local rows = makePage("VISUAL")
+	addSection(rows, "World")
 	local Lighting = game:GetService("Lighting")
 
-	-- gray sky: a big gray ball that follows your camera and covers the real sky (no images needed)
-	local skyBall, skyConn
+	-- gray sky: swaps in the FPSBoost skybox, and puts the game's own sky back when turned off
+	local sky, oldSkies = nil, {}
+	local function FPSBoostSkybox()
+		local s = Instance.new("Sky")
+		s.Name = "FPSBoost"
+		s.StarCount = 3000
+		local tex = "rbxassetid://11457548274"
+		s.SkyboxUp = tex
+		s.SkyboxDn = tex
+		s.SkyboxLf = tex
+		s.SkyboxRt = tex
+		s.SkyboxFt = tex
+		s.SkyboxBk = tex
+		s.MoonTextureId = "rbxassetid://6444320592"
+		s.SunTextureId = "rbxassetid://8281961896"
+		s.SunAngularSize = 0
+		s.MoonAngularSize = 0
+		s.Parent = Lighting
+		return s
+	end
 	addToggle(newRow(rows, "Gray sky", 40), function(on)
+		if sky then sky:Destroy() sky = nil end
+		for _, o in ipairs(oldSkies) do pcall(function() o.Parent = Lighting end) end
+		table.clear(oldSkies)
 		if on then
-			local ball = Instance.new("Part")
-			ball.Name = "LuianGraySky"
-			ball.Anchored = true ball.CanCollide = false ball.CanQuery = false ball.CanTouch = false
-			ball.CastShadow = false ball.Material = Enum.Material.Neon ball.Color = Color3.fromRGB(128, 128, 128)
-			ball.Size = Vector3.new(1900, 1900, 1900)
-			local mesh = Instance.new("SpecialMesh")
-			mesh.MeshType = Enum.MeshType.Sphere
-			mesh.Scale = Vector3.new(-1, 1, 1) -- negative scale turns the ball inside out so you see it from inside
-			mesh.Parent = ball
-			ball.Parent = workspace.CurrentCamera
-			skyBall = ball
-			skyConn = RunService.RenderStepped:Connect(function()
-				ball.CFrame = CFrame.new(workspace.CurrentCamera.CFrame.Position)
-			end)
-		else
-			if skyConn then skyConn:Disconnect() skyConn = nil end
-			if skyBall then skyBall:Destroy() skyBall = nil end
+			for _, o in ipairs(Lighting:GetChildren()) do
+				if o:IsA("Sky") then
+					table.insert(oldSkies, o)
+					o.Parent = nil
+				end
+			end
+			sky = FPSBoostSkybox()
 		end
 	end, false, "graySky")
 
@@ -1696,6 +1724,7 @@ do -- VISUAL tab (scoped so these locals do not count toward the 200-local limit
 			set(o, "Parent", nil)
 		end
 	end
+	addSection(rows, "Performance")
 	addToggle(newRow(rows, "No textures", 40), function(on)
 		if on then
 			for _, o in ipairs(workspace:GetDescendants()) do strip(o) end
@@ -1706,6 +1735,313 @@ do -- VISUAL tab (scoped so these locals do not count toward the 200-local limit
 			table.clear(saved)
 		end
 	end, false, "noTextures")
+end
+
+---------------------------------------------------------------- MISC tab: crosshair + developer admin (explorer)
+do
+	local rows = makePage("MISC")
+
+	-------- crosshair: a crosshair in the middle of the screen that works as your cursor
+	local xh = { on = false, size = 10, thick = 2, gap = 4, dot = false, lock = true, color = WHITE }
+	local xhGui = Instance.new("ScreenGui")
+	xhGui.Name = "LuianCrosshair" xhGui.ResetOnSpawn = false xhGui.IgnoreGuiInset = true xhGui.DisplayOrder = 998
+	xhGui.Enabled = false xhGui.Parent = player:WaitForChild("PlayerGui")
+	local xhCenter = Instance.new("Frame")
+	xhCenter.AnchorPoint = Vector2.new(0.5, 0.5) xhCenter.Position = UDim2.fromScale(0.5, 0.5)
+	xhCenter.Size = UDim2.fromOffset(0, 0) xhCenter.BackgroundTransparency = 1 xhCenter.Parent = xhGui
+	local xhBits = {}
+	for i, a in ipairs({ Vector2.new(1, 0.5), Vector2.new(0, 0.5), Vector2.new(0.5, 1), Vector2.new(0.5, 0), Vector2.new(0.5, 0.5) }) do
+		local f = Instance.new("Frame")
+		f.AnchorPoint = a f.BorderSizePixel = 0 f.BackgroundColor3 = WHITE f.Parent = xhCenter
+		local st = Instance.new("UIStroke") st.Color = BLACK st.Thickness = 1 st.Transparency = 0.2 st.Parent = f
+		xhBits[i] = f
+	end
+	local function layoutXh()
+		local sz, t, g = xh.size, xh.thick, xh.gap
+		xhBits[1].Position = UDim2.fromOffset(-g, 0) xhBits[1].Size = UDim2.fromOffset(sz, t)
+		xhBits[2].Position = UDim2.fromOffset(g, 0) xhBits[2].Size = UDim2.fromOffset(sz, t)
+		xhBits[3].Position = UDim2.fromOffset(0, -g) xhBits[3].Size = UDim2.fromOffset(t, sz)
+		xhBits[4].Position = UDim2.fromOffset(0, g) xhBits[4].Size = UDim2.fromOffset(t, sz)
+		xhBits[5].Position = UDim2.fromOffset(0, 0) xhBits[5].Size = UDim2.fromOffset(t + 1, t + 1)
+		xhBits[5].Visible = xh.dot
+		for _, f in ipairs(xhBits) do f.BackgroundColor3 = xh.color end
+	end
+	layoutXh()
+
+	-- while the crosshair is on and the menu is closed, the mouse is locked to the middle of the screen
+	do
+		local locked, prevBehavior = false, Enum.MouseBehavior.Default
+		RunService.RenderStepped:Connect(function()
+			local want = xh.on and xh.lock and not visible and not loading and not UIS:GetFocusedTextBox()
+			if want then
+				if not locked then
+					locked = true
+					prevBehavior = UIS.MouseBehavior
+				end
+				if UIS.MouseBehavior ~= Enum.MouseBehavior.LockCenter then UIS.MouseBehavior = Enum.MouseBehavior.LockCenter end
+				UIS.MouseIconEnabled = false
+			elseif locked then
+				locked = false
+				UIS.MouseBehavior = prevBehavior
+				UIS.MouseIconEnabled = true
+			end
+		end)
+	end
+
+	addSection(rows, "Crosshair")
+	addToggle(newRow(rows, "Crosshair", 40), function(on) xh.on = on xhGui.Enabled = on end, false, "crosshair")
+	addToggle(newRow(rows, "Lock mouse to center", 40), function(on) xh.lock = on end, true, "xhLock")
+	addToggle(newRow(rows, "Center dot", 40), function(on) xh.dot = on layoutXh() end, false, "xhDot")
+	addSlider(newRow(rows, "Size", 62), 2, 40, 10, function(v) xh.size = v layoutXh() end, true, "xhSize")
+	addSlider(newRow(rows, "Thickness", 62), 1, 8, 2, function(v) xh.thick = v layoutXh() end, true, "xhThick")
+	addSlider(newRow(rows, "Gap", 62), 0, 24, 4, function(v) xh.gap = v layoutXh() end, true, "xhGap")
+	addColorDropdown(newRow(rows, "Color", ESP_CLOSED, true), WHITE, function(c) xh.color = c layoutXh() end, "xhColor")
+
+	-------- developer admin: an explorer window to browse the game's files
+	addSection(rows, "Developer admin")
+	local daRow = newRow(rows, "Developer admin", 40)
+	local daNote = label(newRow(rows, "", 58), "Opens an explorer: browse the folders, models, scripts and values your client can see, with their properties.", 11, Enum.Font.Gotham, GRAY)
+	daNote.Position = UDim2.fromOffset(12, 6) daNote.Size = UDim2.new(1, -24, 1, -12)
+	daNote.TextWrapped = true daNote.TextXAlignment = Enum.TextXAlignment.Left daNote.TextYAlignment = Enum.TextYAlignment.Top
+
+	local dv = {} -- explorer pieces live in a table so they do not eat into the 200-local limit
+	dv.open = {}
+	dv.selected = nil
+	dv.token = 0
+
+	dv.win = Instance.new("Frame")
+	dv.win.Name = "DevAdmin" dv.win.AnchorPoint = Vector2.new(0.5, 0.5) dv.win.Position = UDim2.fromScale(0.5, 0.5)
+	dv.win.Size = UDim2.fromOffset(540, 380) dv.win.BackgroundColor3 = BLACK dv.win.Visible = false dv.win.ZIndex = 30 dv.win.Parent = gui
+	corner(dv.win, 7) stroke(dv.win, 0.5)
+	dv.scale = Instance.new("UIScale") dv.scale.Parent = dv.win
+
+	dv.bar = Instance.new("Frame")
+	dv.bar.Size = UDim2.new(1, 0, 0, 30) dv.bar.BackgroundTransparency = 1 dv.bar.Parent = dv.win
+	local dTitle = label(dv.bar, "Developer admin", 14, Enum.Font.GothamBold)
+	dTitle.Position = UDim2.fromOffset(12, 5) dTitle.Size = UDim2.fromOffset(200, 20) dTitle.TextXAlignment = Enum.TextXAlignment.Left
+	local dSub = label(dv.bar, "explorer", 11, Enum.Font.Gotham, GRAY)
+	dSub.Position = UDim2.fromOffset(122, 8) dSub.Size = UDim2.fromOffset(100, 16) dSub.TextXAlignment = Enum.TextXAlignment.Left
+	local dClose = Instance.new("TextButton")
+	dClose.AnchorPoint = Vector2.new(1, 0) dClose.Position = UDim2.new(1, -8, 0, 4) dClose.Size = UDim2.fromOffset(22, 22)
+	dClose.BackgroundColor3 = Color3.fromRGB(30, 30, 30) dClose.Text = "X" dClose.Font = Enum.Font.GothamBlack dClose.TextSize = 11
+	dClose.TextColor3 = GRAY dClose.AutoButtonColor = false dClose.Parent = dv.bar
+	corner(dClose, 5)
+	dClose.MouseEnter:Connect(function() tween(dClose, 0.15, { BackgroundColor3 = WHITE, TextColor3 = BLACK }) end)
+	dClose.MouseLeave:Connect(function() tween(dClose, 0.2, { BackgroundColor3 = Color3.fromRGB(30, 30, 30), TextColor3 = GRAY }) end)
+
+	-- search box
+	dv.search = Instance.new("TextBox")
+	dv.search.Position = UDim2.fromOffset(8, 34) dv.search.Size = UDim2.fromOffset(250, 24)
+	dv.search.BackgroundColor3 = Color3.fromRGB(26, 26, 26) dv.search.TextColor3 = WHITE dv.search.PlaceholderText = "Search by name..."
+	dv.search.PlaceholderColor3 = GRAY dv.search.Text = "" dv.search.Font = Enum.Font.Gotham dv.search.TextSize = 12
+	dv.search.ClearTextOnFocus = false dv.search.TextXAlignment = Enum.TextXAlignment.Left dv.search.Parent = dv.win
+	corner(dv.search, 5) stroke(dv.search, 0.7)
+	local sp = Instance.new("UIPadding") sp.PaddingLeft = UDim.new(0, 8) sp.Parent = dv.search
+
+	local function panel(x, w)
+		local f = Instance.new("ScrollingFrame")
+		f.Position = UDim2.fromOffset(x, 64) f.Size = w f.BackgroundColor3 = Color3.fromRGB(10, 10, 10) f.BorderSizePixel = 0
+		f.ScrollBarThickness = 3 f.ScrollBarImageColor3 = GRAY f.CanvasSize = UDim2.new() f.AutomaticCanvasSize = Enum.AutomaticSize.Y
+		f.Parent = dv.win
+		corner(f, 5) stroke(f, 0.85)
+		return f
+	end
+	dv.tree = panel(8, UDim2.new(0, 250, 1, -72))
+	dv.info = panel(266, UDim2.new(1, -274, 1, -72))
+	do
+		local tl = Instance.new("UIListLayout") tl.SortOrder = Enum.SortOrder.LayoutOrder tl.Parent = dv.tree
+		local ip = Instance.new("UIPadding")
+		ip.PaddingLeft = UDim.new(0, 8) ip.PaddingTop = UDim.new(0, 6) ip.PaddingRight = UDim.new(0, 8) ip.Parent = dv.info
+	end
+	dv.text = label(dv.info, "Select something on the left.", 11, Enum.Font.Code, Color3.fromRGB(210, 210, 210))
+	dv.text.Size = UDim2.new(1, 0, 0, 0) dv.text.AutomaticSize = Enum.AutomaticSize.Y dv.text.TextWrapped = true
+	dv.text.TextXAlignment = Enum.TextXAlignment.Left dv.text.TextYAlignment = Enum.TextYAlignment.Top
+
+	local function esc(t) return (tostring(t):gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;")) end
+	local PROPS = { "Position", "Size", "Anchored", "CanCollide", "Transparency", "Material", "Color", "Value", "Text", "Visible",
+		"Enabled", "Disabled", "SoundId", "Volume", "Health", "MaxHealth", "WalkSpeed", "MeshId", "TextureID", "Image", "AssetId" }
+
+	function dv.describe(inst)
+		local L = { "Name:     " .. inst.Name, "Class:    " .. inst.ClassName, "Path:     " .. inst:GetFullName() }
+		local okK, kids = pcall(inst.GetChildren, inst)
+		table.insert(L, "Children: " .. (okK and #kids or "?"))
+		table.insert(L, "")
+		for _, pn in ipairs(PROPS) do
+			local ok, v = pcall(function() return inst[pn] end)
+			if ok and v ~= nil and typeof(v) ~= "function" then
+				table.insert(L, string.format("%-13s %s", pn, tostring(v)))
+			end
+		end
+		local attrs = inst:GetAttributes()
+		if next(attrs) then
+			table.insert(L, "")
+			table.insert(L, "Attributes")
+			for k, v in pairs(attrs) do table.insert(L, "  " .. k .. " = " .. tostring(v)) end
+		end
+		if inst:IsA("LuaSourceContainer") then
+			table.insert(L, "")
+			table.insert(L, "This is a script. Press Source to try to read it.")
+		end
+		return table.concat(L, "\n")
+	end
+
+	-- tree rows
+	local MAXROWS = 500
+	function dv.refresh(results)
+		for _, c in ipairs(dv.tree:GetChildren()) do
+			if c:IsA("GuiObject") then c:Destroy() end
+		end
+		local count = 0
+		local function addNode(inst, depth)
+			count += 1
+			local okK, kids = pcall(inst.GetChildren, inst)
+			local hasKids = okK and #kids > 0
+			local b = Instance.new("TextButton")
+			b.LayoutOrder = count b.Size = UDim2.new(1, 0, 0, 20) b.AutoButtonColor = false b.RichText = true
+			b.BackgroundColor3 = Color3.fromRGB(55, 55, 55) b.BackgroundTransparency = (inst == dv.selected) and 0 or 1
+			b.Font = Enum.Font.Gotham b.TextSize = 12 b.TextColor3 = WHITE b.TextXAlignment = Enum.TextXAlignment.Left
+			b.Text = (hasKids and (dv.open[inst] and "v  " or ">  ") or "    ") .. esc(inst.Name)
+				.. '  <font color="#777777">' .. inst.ClassName .. "</font>"
+			b.Parent = dv.tree
+			local pd = Instance.new("UIPadding") pd.PaddingLeft = UDim.new(0, 4 + (results and 0 or depth * 12)) pd.Parent = b
+			b.Activated:Connect(function()
+				dv.selected = inst
+				if hasKids and not results then dv.open[inst] = not dv.open[inst] end
+				dv.text.Text = dv.describe(inst)
+				dv.refresh(results)
+			end)
+			return kids, hasKids
+		end
+		local function walk(inst, depth)
+			if count >= MAXROWS then return end
+			local kids, hasKids = addNode(inst, depth)
+			if hasKids and dv.open[inst] then
+				table.sort(kids, function(a, b) return a.Name:lower() < b.Name:lower() end)
+				for _, k in ipairs(kids) do
+					if count >= MAXROWS then break end
+					walk(k, depth + 1)
+				end
+			end
+		end
+		if results then
+			for _, inst in ipairs(results) do
+				if count >= MAXROWS then break end
+				addNode(inst, 0)
+			end
+		else
+			local roots = game:GetChildren()
+			table.sort(roots, function(a, b) return a.Name:lower() < b.Name:lower() end)
+			for _, r in ipairs(roots) do walk(r, 0) end
+		end
+		if count >= MAXROWS then
+			local more = label(dv.tree, "  list cut at " .. MAXROWS .. " rows - use the search box", 11, Enum.Font.Gotham, GRAY)
+			more.LayoutOrder = count + 1 more.Size = UDim2.new(1, 0, 0, 20) more.TextXAlignment = Enum.TextXAlignment.Left
+		end
+	end
+
+	-- search (runs after you stop typing)
+	local function runSearch()
+		local q = string.lower(dv.search.Text)
+		dv.token += 1
+		local my = dv.token
+		if q == "" then dv.refresh(nil) return end
+		task.spawn(function()
+			local found, n = {}, 0
+			local ok, all = pcall(function() return game:GetDescendants() end)
+			if not ok then return end
+			for _, d in ipairs(all) do
+				n += 1
+				if n % 4000 == 0 then
+					task.wait()
+					if dv.token ~= my then return end
+				end
+				if #found < MAXROWS and string.find(string.lower(d.Name), q, 1, true) then table.insert(found, d) end
+			end
+			if dv.token == my then dv.refresh(found) end
+		end)
+	end
+	dv.search:GetPropertyChangedSignal("Text"):Connect(function()
+		local my = dv.token + 1
+		dv.token = my
+		task.delay(0.4, function()
+			if dv.token == my then runSearch() end
+		end)
+	end)
+
+	-- buttons: copy path / print / source
+	local function dBtn(text, x)
+		local b = Instance.new("TextButton")
+		b.Position = UDim2.fromOffset(x, 34) b.Size = UDim2.fromOffset(78, 24) b.BackgroundColor3 = Color3.fromRGB(36, 36, 36)
+		b.AutoButtonColor = false b.Text = text b.Font = Enum.Font.GothamBold b.TextSize = 11 b.TextColor3 = WHITE b.Parent = dv.win
+		corner(b, 5) stroke(b, 0.7)
+		b.MouseEnter:Connect(function() tween(b, 0.15, { BackgroundColor3 = Color3.fromRGB(60, 60, 60) }) end)
+		b.MouseLeave:Connect(function() tween(b, 0.2, { BackgroundColor3 = Color3.fromRGB(36, 36, 36) }) end)
+		return b
+	end
+	dBtn("Copy path", 266).Activated:Connect(function()
+		if not dv.selected then return end
+		local path = dv.selected:GetFullName()
+		local clip = setclipboard or toclipboard
+		if clip then
+			pcall(clip, path)
+			toast("Path copied", true)
+		else
+			print("[LuianHUB] " .. path)
+			toast("No clipboard here - path printed to Output", false)
+		end
+	end)
+	dBtn("Print", 350).Activated:Connect(function()
+		if not dv.selected then return end
+		print("[LuianHUB] " .. dv.selected:GetFullName() .. "\n" .. dv.describe(dv.selected))
+		toast("Printed to Output", true)
+	end)
+	dBtn("Source", 434).Activated:Connect(function()
+		local inst = dv.selected
+		if not inst then return end
+		if not inst:IsA("LuaSourceContainer") then dv.text.Text = "Select a script first." return end
+		local dec = decompile
+		if not dec then
+			dv.text.Text = "Reading script code needs an executor with a decompile function. Server scripts are never sent to your client."
+			return
+		end
+		local ok, src = pcall(dec, inst)
+		if not ok or type(src) ~= "string" or src == "" then
+			dv.text.Text = "Could not read this script (server scripts are not available to the client)."
+			return
+		end
+		if #src > 9000 then src = string.sub(src, 1, 9000) .. "\n-- cut: " .. (#src - 9000) .. " more characters" end
+		dv.text.Text = inst:GetFullName() .. "\n\n" .. src
+	end)
+
+	-- window: open / close with a small pop, drag by the title bar
+	addToggle(daRow, function(on)
+		if on then
+			dv.win.Visible = true
+			dv.scale.Scale = 0.92
+			tween(dv.scale, 0.3, { Scale = 1 }, Enum.EasingStyle.Back)
+			dv.refresh(nil)
+		else
+			dv.win.Visible = false
+		end
+	end, false, "devAdmin")
+	dClose.Activated:Connect(function() cfgItems.devAdmin.set(false) end)
+	do
+		local drag, dStart, dPos
+		dv.bar.InputBegan:Connect(function(i)
+			if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+				drag, dStart, dPos = true, i.Position, dv.win.Position
+			end
+		end)
+		UIS.InputChanged:Connect(function(i)
+			if drag and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
+				local d = i.Position - dStart
+				dv.win.Position = UDim2.new(dPos.X.Scale, dPos.X.Offset + d.X, dPos.Y.Scale, dPos.Y.Offset + d.Y)
+			end
+		end)
+		UIS.InputEnded:Connect(function(i)
+			if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then drag = false end
+		end)
+	end
 end
 
 local setRows = makePage("SETTINGS")
@@ -2646,35 +2982,64 @@ local function selectTab(i)
 	local oldIdx, old, new = current, pages[current], pages[i]
 	current = i
 
-	tween(indicator, 0.4, { Position = UDim2.fromOffset(0, (i - 1) * (TAB_H + TAB_GAP)) })
+	tween(indicator, 0.35, { Position = UDim2.fromOffset((i - 1) * TAB_W, TAB_H - 2) }, Enum.EasingStyle.Quint)
 	for j, t in ipairs(tabs) do
-		tween(t, 0.25, { TextColor3 = (j == i) and BLACK or INACTIVE })
+		tween(t, 0.25, { TextColor3 = (j == i) and WHITE or INACTIVE })
 	end
-	tween(tabPads[i], 0.2, { PaddingLeft = UDim.new(0, 16) })
+	tween(tabPads[i], 0.2, { PaddingLeft = UDim.new(0, 0) })
 
+	for _, pk in ipairs(pickers) do pk.close() end
+	pageScrollers[i].CanvasPosition = Vector2.zero
+	do
+		local n = 0
+		local rowsList = {}
+		local colsF = pageScrollers[i]:FindFirstChild("Cols")
+		if colsF then
+			for _, c in ipairs(colsF:GetChildren()) do
+				for _, r in ipairs(c:GetChildren()) do table.insert(rowsList, r) end
+			end
+		end
+		for _, r in ipairs(rowsList) do
+			if r:IsA("GuiObject") and math.abs(r.BackgroundTransparency - 0.45) < 0.01 then
+				n += 1
+				r.BackgroundTransparency = 1
+				task.delay(math.min(n, 12) * 0.03, function() tween(r, 0.35, { BackgroundTransparency = 0.45 }) end)
+			end
+		end
+	end
 	-- old page slides out, new page slides in
 	tween(old, 0.2, { GroupTransparency = 1, Position = UDim2.fromOffset(-16, 0) })
 	task.delay(0.22, function()
 		if current ~= oldIdx then old.Visible = false end
 	end)
 	new.Visible = true
+	local line = new:FindFirstChild("Underline")
+	if line then
+		line.Size = UDim2.fromOffset(0, 2)
+		tween(line, 0.6, { Size = UDim2.fromOffset(36, 2) })
+	end
 	new.Position = UDim2.fromOffset(16, 0)
 	new.GroupTransparency = 1
 	tween(new, 0.4, { GroupTransparency = 0, Position = UDim2.fromOffset(0, 0) })
 end
 
 for i, b in ipairs(tabs) do
-	b.Activated:Connect(function() selectTab(i) end)
+	local press = Instance.new("UIScale") press.Parent = b
+	b.Activated:Connect(function()
+		press.Scale = 0.92
+		tween(press, 0.35, { Scale = 1 }, Enum.EasingStyle.Back)
+		selectTab(i)
+	end)
 	b.MouseEnter:Connect(function()
 		if current ~= i then
 			tween(b, 0.2, { TextColor3 = WHITE })
-			tween(tabPads[i], 0.2, { PaddingLeft = UDim.new(0, 20) })
+			tween(tabPads[i], 0.2, { PaddingLeft = UDim.new(0, 0) })
 		end
 	end)
 	b.MouseLeave:Connect(function()
 		if current ~= i then
 			tween(b, 0.2, { TextColor3 = INACTIVE })
-			tween(tabPads[i], 0.2, { PaddingLeft = UDim.new(0, 16) })
+			tween(tabPads[i], 0.2, { PaddingLeft = UDim.new(0, 0) })
 		end
 	end)
 end
@@ -2683,21 +3048,33 @@ end
 local dragging, dragStart, startPos
 dragBar.InputBegan:Connect(function(i)
 	if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+		tabs.pointer = i
 		dragging, dragStart, startPos = true, i.Position, main.Position
 	end
 end)
 UIS.InputChanged:Connect(function(i)
 	if i.UserInputType ~= Enum.UserInputType.MouseMovement and i.UserInputType ~= Enum.UserInputType.Touch then return end
+	if i.UserInputType == Enum.UserInputType.Touch and i ~= tabs.pointer then return end
 	if dragging then
 		local d = i.Position - dragStart
-		main.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y)
+		local vs = workspace.CurrentCamera.ViewportSize
+			local nx = math.clamp(startPos.X.Offset + d.X, -vs.X / 2 + 90, vs.X / 2 - 90)
+			local ny = math.clamp(startPos.Y.Offset + d.Y, -vs.Y / 2 + 40, vs.Y / 2 - 40)
+			main.Position = UDim2.new(startPos.X.Scale, nx, startPos.Y.Scale, ny)
 	end
 	if activeDrag then activeDrag(i.Position.X) end
 	if wheelDrag then wheelDrag(i.Position) end
 end)
 UIS.InputEnded:Connect(function(i)
 	if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+		if i.UserInputType == Enum.UserInputType.Touch and i ~= tabs.pointer then return end
 		dragging, activeDrag, wheelDrag = false, nil, nil
+		local vs, c = workspace.CurrentCamera.ViewportSize, main.AbsolutePosition + main.AbsoluteSize / 2
+		local dx = math.clamp(c.X, 60, vs.X - 60) - c.X
+		local dy = math.clamp(c.Y, 60, vs.Y - 60) - c.Y
+		if dx ~= 0 or dy ~= 0 then
+			tween(main, 0.3, { Position = main.Position + UDim2.fromOffset(dx, dy) })
+		end
 	end
 end)
 
@@ -2741,10 +3118,32 @@ local function setVisible(v)
 			if visible then tween(p, 0.45, { GroupTransparency = 0, Position = UDim2.fromOffset(0, 0) }) end
 		end)
 	else
+		dragging, activeDrag, wheelDrag = false, nil, nil
 		tween(scale, 0.25, { Scale = fitScale() * 0.85 }, Enum.EasingStyle.Quint, Enum.EasingDirection.In)
 		tween(main, 0.25, { GroupTransparency = 1 }, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
 		task.delay(0.28, function() if not visible then main.Visible = false end end)
 	end
+end
+
+do
+	local closeBtn = Instance.new("TextButton")
+	closeBtn.AnchorPoint = Vector2.new(1, 0) closeBtn.Position = UDim2.new(1, -10, 0, 6) closeBtn.Size = UDim2.fromOffset(24, 24)
+	closeBtn.BackgroundColor3 = Color3.fromRGB(30, 30, 30) closeBtn.BackgroundTransparency = 0.3 closeBtn.AutoButtonColor = false
+	closeBtn.Text = "X" closeBtn.Font = Enum.Font.GothamBlack closeBtn.TextSize = 12 closeBtn.TextColor3 = GRAY
+	closeBtn.ZIndex = 6 closeBtn.Parent = main
+	corner(closeBtn, 5)
+	closeBtn.MouseEnter:Connect(function()
+		tween(closeBtn, 0.15, { BackgroundColor3 = WHITE, BackgroundTransparency = 0, TextColor3 = BLACK })
+	end)
+	closeBtn.MouseLeave:Connect(function()
+		tween(closeBtn, 0.2, { BackgroundColor3 = Color3.fromRGB(30, 30, 30), BackgroundTransparency = 0.3, TextColor3 = GRAY })
+	end)
+	closeBtn.Activated:Connect(function() setVisible(false) end)
+	local dot = Instance.new("Frame")
+	dot.Position = UDim2.fromOffset(114, 16) dot.Size = UDim2.fromOffset(7, 7) dot.BackgroundColor3 = WHITE
+	dot.BorderSizePixel = 0 dot.ZIndex = 5 dot.Parent = main
+	corner(dot, 4)
+	TweenService:Create(dot, TweenInfo.new(1.2, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true), { BackgroundTransparency = 0.8 }):Play()
 end
 
 toggleBtn.Activated:Connect(function()
