@@ -796,6 +796,7 @@ RunService.RenderStepped:Connect(function()
 			if not e.hl or e.hl.Parent ~= char then
 				if e.hl then e.hl:Destroy() end
 				local h = Instance.new("Highlight")
+				h.Name = "LuianESP"
 				h.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
 				h.FillTransparency = 0.55 h.OutlineTransparency = 0
 				h.Adornee = char h.Parent = char
@@ -934,18 +935,21 @@ end
 local visCheckOn = true   -- Wall Check: the Aimbot only locks onto players you can see, and the Ragebot only uses spots with a clear line to the head
 local teamCheckOn = true -- Team Check: never lock onto (or shoot) your own team, only the opposite team
 
--- Reads which team a player is on. Works for Roblox Teams, team colors, and games that keep the team in an
--- attribute or a value ("Team" / "TeamName" / "Side" / "Faction" on the player, its leaderstats, or its character).
--- Returns a comparable key and a readable name, or nil when the game has no team info for that player.
+-- Reads which team a player is on. It looks at, in this order: Roblox Teams / team color, attributes and values
+-- (Team, TeamName, TeamId, Side, Faction, Squad...) on the player, leaderstats, character and humanoid, and finally
+-- whether the character sits in its own team folder (workspace.Purple / workspace.Yellow).
+-- Returns a comparable key and a readable name, or nil when the game gives no team info for that player.
 local function teamInfo(plr)
-	local TEAM_NAMES = { "Team", "TeamName", "TeamColor", "Side", "Faction", "Squad" }
+	local TEAM_NAMES = { "Team", "TeamName", "TeamColor", "TeamColour", "TeamId", "TeamID", "TeamNumber", "Side", "Faction", "Squad" }
 	-- same team color = same team (Roblox Teams and plain TeamColor games both set TeamColor)
 	if not plr.Neutral then
 		return "color:" .. tostring(plr.TeamColor), (plr.Team and plr.Team.Name or tostring(plr.TeamColor))
 	end
 	if plr.Team then return "team:" .. plr.Team.Name, plr.Team.Name end
-	local places = { plr, plr:FindFirstChild("leaderstats"), plr.Character }
-	for _, src in pairs(places) do -- pairs: the list can contain nil holes
+	local char = plr.Character
+	local places = { plr, plr:FindFirstChild("leaderstats"), char, char and char:FindFirstChildOfClass("Humanoid") }
+	for i = 1, 4 do
+		local src = places[i]
 		if src then
 			for _, n in ipairs(TEAM_NAMES) do
 				local a = src:GetAttribute(n)
@@ -959,14 +963,44 @@ local function teamInfo(plr)
 			end
 		end
 	end
+	local par = char and char.Parent
+	if par and par ~= workspace and (par:IsA("Folder") or par:IsA("Model")) then
+		return "folder:" .. par:GetFullName(), par.Name
+	end
 	return nil
 end
--- true if plr is on your team (only when both of you have team info)
+
+local manualTeam = {} -- userId -> true: players you marked as teammates in Settings > Teams
+local teamCache = {}  -- player -> true when they count as your teammate (rebuilt 4 times a second)
+local function refreshTeams()
+	local mine = teamInfo(player)
+	local keys, others, same = {}, 0, 0
+	for _, pl in ipairs(Players:GetPlayers()) do
+		if pl ~= player then
+			others += 1
+			local k = teamInfo(pl)
+			keys[pl] = k
+			if mine and k == mine then same += 1 end
+		end
+	end
+	-- the folder guess is the weakest signal: if it says EVERYONE is on your team, it is not reading teams
+	local trust = mine ~= nil and not (mine:sub(1, 7) == "folder:" and others >= 2 and same == others)
+	local cache = {}
+	for pl, k in pairs(keys) do
+		cache[pl] = (manualTeam[pl.UserId] == true) or (trust and k ~= nil and k == mine)
+	end
+	teamCache = cache
+end
+task.spawn(function()
+	while gui.Parent do
+		pcall(refreshTeams)
+		task.wait(0.25)
+	end
+end)
+-- true if plr is on your team (auto-detected or marked by you)
 local function isTeammate(plr)
 	if plr == player then return true end
-	local mine = teamInfo(player)
-	if not mine then return false end
-	return mine == teamInfo(plr)
+	return manualTeam[plr.UserId] == true or teamCache[plr] == true
 end
 
 local rayParams = RaycastParams.new()
@@ -1318,14 +1352,12 @@ task.spawn(function()
 	while gui.Parent do
 		if visible then
 			local key, name = teamInfo(player)
-			if not key then
-				teamNote.Text = "No teams in this game"
+			local n = 0
+			for _, v in pairs(teamCache) do if v then n += 1 end end
+			if not key and n == 0 then
+				teamNote.Text = "No team found (see Settings)"
 			else
-				local n = 0
-				for _, pl in ipairs(Players:GetPlayers()) do
-					if pl ~= player and teamInfo(pl) == key then n += 1 end
-				end
-				teamNote.Text = string.format("You: %s (%d teammate%s)", name, n, n == 1 and "" or "s")
+				teamNote.Text = string.format("You: %s (%d teammate%s)", name or "?", n, n == 1 and "" or "s")
 			end
 		end
 		task.wait(1)
@@ -1967,6 +1999,119 @@ do
 		enabled = on
 		note.Text = ""
 	end, false, "autoRespawn")
+end
+
+---------------------------------------------------------------- teams (mark teammates by hand + print what the game says about teams)
+do
+	addSection(setRows, "Teams")
+	local tr = newRow(setRows, "Teammates", 206)
+	local hintLbl = label(tr, "Tap a player to mark them", 11, Enum.Font.Gotham, GRAY)
+	hintLbl.AnchorPoint = Vector2.new(1, 0) hintLbl.Position = UDim2.new(1, -12, 0, 12) hintLbl.Size = UDim2.fromOffset(180, 16)
+	hintLbl.TextXAlignment = Enum.TextXAlignment.Right
+
+	local list = Instance.new("ScrollingFrame")
+	list.Position = UDim2.fromOffset(12, 36) list.Size = UDim2.new(1, -24, 0, 120)
+	list.BackgroundColor3 = Color3.fromRGB(10, 10, 10) list.BorderSizePixel = 0
+	list.ScrollBarThickness = 3 list.ScrollBarImageColor3 = GRAY
+	list.CanvasSize = UDim2.new() list.AutomaticCanvasSize = Enum.AutomaticSize.Y list.Parent = tr
+	corner(list, 6) stroke(list, 0.85)
+	local ll = Instance.new("UIListLayout") ll.Padding = UDim.new(0, 2) ll.SortOrder = Enum.SortOrder.LayoutOrder ll.Parent = list
+	local lp = Instance.new("UIPadding")
+	lp.PaddingTop = UDim.new(0, 4) lp.PaddingBottom = UDim.new(0, 4) lp.PaddingLeft = UDim.new(0, 4) lp.PaddingRight = UDim.new(0, 4) lp.Parent = list
+
+	local function rebuild()
+		for _, c in ipairs(list:GetChildren()) do
+			if c:IsA("TextButton") or c:IsA("TextLabel") then c:Destroy() end
+		end
+		local n = 0
+		for _, pl in ipairs(Players:GetPlayers()) do
+			if pl ~= player then
+				n += 1
+				local manual = manualTeam[pl.UserId] == true
+				local auto = teamCache[pl] == true and not manual
+				local b = Instance.new("TextButton")
+				b.LayoutOrder = n b.Size = UDim2.new(1, 0, 0, 24) b.AutoButtonColor = false
+				b.BackgroundColor3 = manual and WHITE or (auto and Color3.fromRGB(60, 60, 60) or Color3.fromRGB(28, 28, 28))
+				b.Text = pl.Name b.Font = Enum.Font.GothamMedium b.TextSize = 12
+				b.TextColor3 = manual and BLACK or WHITE b.TextXAlignment = Enum.TextXAlignment.Left b.Parent = list
+				corner(b, 5)
+				local pad = Instance.new("UIPadding") pad.PaddingLeft = UDim.new(0, 8) pad.Parent = b
+				if manual or auto then
+					local tag = label(b, manual and "TEAMMATE" or "AUTO", 10, Enum.Font.GothamBlack, manual and BLACK or GRAY)
+					tag.AnchorPoint = Vector2.new(1, 0.5) tag.Position = UDim2.new(1, -6, 0.5, 0)
+					tag.Size = UDim2.fromOffset(70, 14) tag.TextXAlignment = Enum.TextXAlignment.Right
+				end
+				b.Activated:Connect(function()
+					manualTeam[pl.UserId] = (not manual) or nil
+					refreshTeams()
+					rebuild()
+				end)
+			end
+		end
+		if n == 0 then
+			local e = label(list, "No other players", 12, Enum.Font.Gotham, GRAY)
+			e.Size = UDim2.new(1, 0, 0, 24)
+		end
+	end
+	rebuild()
+	task.spawn(function()
+		while gui.Parent do
+			if visible then rebuild() end
+			task.wait(1.5)
+		end
+	end)
+
+	local function smallBtn(text, x, w)
+		local b = Instance.new("TextButton")
+		b.Position = UDim2.new(0, x, 0, 166) b.Size = UDim2.new(w, -16, 0, 28)
+		b.BackgroundColor3 = Color3.fromRGB(40, 40, 40) b.AutoButtonColor = false b.Text = text
+		b.Font = Enum.Font.GothamBold b.TextSize = 12 b.TextColor3 = WHITE b.Parent = tr
+		corner(b, 6) stroke(b, 0.6)
+		return b
+	end
+	local clearBtn = smallBtn("Clear marks", 12, 0.5)
+	local dumpBtn = smallBtn("Print team info", 0, 0.5)
+	dumpBtn.Position = UDim2.new(0.5, 4, 0, 166)
+	clearBtn.Activated:Connect(function()
+		table.clear(manualTeam)
+		refreshTeams()
+		rebuild()
+	end)
+
+	-- prints everything the game exposes about teams to the Output window (View > Output in Studio, or F9 in game)
+	dumpBtn.Activated:Connect(function()
+		print("[LuianHUB] ---- team info ----")
+		for _, t in ipairs(game:GetService("Teams"):GetChildren()) do
+			print("[LuianHUB] Team object:", t.Name, tostring(t.TeamColor))
+		end
+		for _, pl in ipairs(Players:GetPlayers()) do
+			local lines = { pl.Name .. (pl == player and " (you)" or "") }
+			table.insert(lines, "Team=" .. tostring(pl.Team) .. " TeamColor=" .. tostring(pl.TeamColor) .. " Neutral=" .. tostring(pl.Neutral))
+			local char = pl.Character
+			table.insert(lines, "char parent=" .. ((char and char.Parent) and char.Parent:GetFullName() or "none"))
+			local function sources(inst, tag)
+				if not inst then return end
+				for k, v in pairs(inst:GetAttributes()) do table.insert(lines, tag .. " attr " .. k .. "=" .. tostring(v)) end
+				for _, c in ipairs(inst:GetChildren()) do
+					if c:IsA("ValueBase") then table.insert(lines, tag .. " value " .. c.Name .. "=" .. tostring(c.Value)) end
+				end
+			end
+			sources(pl, "player")
+			sources(pl:FindFirstChild("leaderstats"), "leaderstats")
+			sources(char, "character")
+			if char then
+				sources(char:FindFirstChildOfClass("Humanoid"), "humanoid")
+				for _, d in ipairs(char:GetChildren()) do
+					if d:IsA("Highlight") and d.Name ~= "LuianESP" then
+						table.insert(lines, "highlight fill=" .. tostring(d.FillColor) .. " outline=" .. tostring(d.OutlineColor))
+					end
+				end
+			end
+			local key = teamInfo(pl)
+			table.insert(lines, "detected=" .. tostring(key) .. " teammate=" .. tostring(isTeammate(pl)))
+			print("[LuianHUB] " .. table.concat(lines, " | "))
+		end
+	end)
 end
 
 ---------------------------------------------------------------- weapon: instant reload + rapid fire (client side)
