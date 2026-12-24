@@ -226,12 +226,40 @@ for i, name in ipairs(TAB_NAMES) do
 	tabs[i], tabPads[i] = b, pad
 end
 
+-- a small dot on a tab shows that something on that tab is switched on
+do
+	local tabDots = {}
+	for i, b in ipairs(tabs) do
+		local d = Instance.new("Frame")
+		d.AnchorPoint = Vector2.new(1, 0.5) d.Position = UDim2.new(1, -10, 0.5, 0) d.Size = UDim2.fromOffset(6, 6)
+		d.BackgroundColor3 = WHITE d.BackgroundTransparency = 1 d.BorderSizePixel = 0 d.ZIndex = 4 d.Parent = b
+		corner(d, 3)
+		tabDots[i] = d
+	end
+	task.spawn(function()
+		while gui.Parent do
+			if visible then
+				local act = {}
+				for _, item in pairs(cfgItems) do
+					if item.kind == "bool" and item.page and item.get() then act[item.page] = true end
+				end
+				for i, d in ipairs(tabDots) do
+					d.BackgroundColor3 = (i == current) and BLACK or WHITE -- dark dot on the white selected tab
+					tween(d, 0.25, { BackgroundTransparency = act[i] and 0 or 1 })
+				end
+			end
+			task.wait(0.4)
+		end
+	end)
+end
+
 -- pages area
 local pagesFrame = Instance.new("Frame")
 pagesFrame.Position = UDim2.fromOffset(SIDE_W + 16, 14)
 pagesFrame.Size = UDim2.fromOffset(WIN_W - SIDE_W - 32, WIN_H - 28)
 pagesFrame.BackgroundTransparency = 1 pagesFrame.ZIndex = 2 pagesFrame.Parent = main
 
+local uiPageIndex = 0 -- index of the page being built (lets toggles remember which tab they belong to)
 local pages = {}
 local pageScrollers = {}
 local function makePage(name)
@@ -261,6 +289,7 @@ local function makePage(name)
 	local pad = Instance.new("UIPadding") pad.PaddingRight = UDim.new(0, 8) pad.PaddingBottom = UDim.new(0, 8) pad.Parent = rowsFrame
 	local l = Instance.new("UIListLayout") l.Padding = UDim.new(0, 8) l.SortOrder = Enum.SortOrder.LayoutOrder l.Parent = rowsFrame
 	table.insert(pages, page)
+	uiPageIndex = #pages
 	table.insert(pageScrollers, rowsFrame)
 	return rowsFrame
 end
@@ -362,7 +391,7 @@ local function addToggle(row, callback, default, key)
 		if rl and rl.Text ~= "" then toast(rl.Text .. (on and " on" or " off"), on) end
 	end
 	btn.MouseButton1Click:Connect(function() set(not on) end)
-	local handle = { kind = "bool", get = function() return on end, set = set }
+	local handle = { kind = "bool", page = uiPageIndex, get = function() return on end, set = set }
 	if key then cfgItems[key] = handle end
 	return handle
 end
@@ -684,9 +713,9 @@ local function getTargets()
 	return list
 end
 
----------------------------------------------------------------- features: esp (2D box, skeleton, name, distance)
-local espOn = { box = false, skel = false, name = false, dist = false }
-local espColor = { box = WHITE, skel = WHITE, name = WHITE, dist = Color3.fromRGB(200, 200, 200) }
+---------------------------------------------------------------- features: esp (2D box, skeleton, tracers, highlights, name, distance)
+local espOn = { box = false, skel = false, name = false, dist = false, tracer = false, hl = false }
+local espColor = { box = WHITE, skel = WHITE, name = WHITE, dist = Color3.fromRGB(200, 200, 200), tracer = WHITE, hl = WHITE }
 local esp = {}
 
 local espLayer = Instance.new("Frame")
@@ -726,7 +755,11 @@ local function makeEsp(key, nameText)
 		bones[i] = f
 	end
 
-	esp[key] = { box = box, boxStroke = boxStroke, name = nameLbl, dist = distLbl, bones = bones }
+	local tracer = Instance.new("Frame") -- line from the bottom of the screen to the player's feet
+	tracer.AnchorPoint = Vector2.new(0.5, 0.5) tracer.BackgroundColor3 = WHITE
+	tracer.BorderSizePixel = 0 tracer.Visible = false tracer.Parent = espLayer
+
+	esp[key] = { box = box, boxStroke = boxStroke, name = nameLbl, dist = distLbl, bones = bones, tracer = tracer }
 	return esp[key]
 end
 
@@ -734,20 +767,21 @@ local function hideBones(e, from)
 	for i = from, #e.bones do e.bones[i].Visible = false end
 end
 local function hideEsp(e)
-	e.box.Visible = false e.name.Visible = false e.dist.Visible = false hideBones(e, 1)
+	e.box.Visible = false e.name.Visible = false e.dist.Visible = false e.tracer.Visible = false hideBones(e, 1)
 end
 
 local function destroyEsp(key)
 	local e = esp[key]
 	if not e then return end
-	e.box:Destroy() e.name:Destroy() e.dist:Destroy()
+	e.box:Destroy() e.name:Destroy() e.dist:Destroy() e.tracer:Destroy()
+	if e.hl then e.hl:Destroy() end
 	for _, b in ipairs(e.bones) do b:Destroy() end
 	esp[key] = nil
 end
 
 RunService.RenderStepped:Connect(function()
 	local cam = workspace.CurrentCamera
-	local anyOn = espOn.box or espOn.skel or espOn.name or espOn.dist
+	local anyOn = espOn.box or espOn.skel or espOn.name or espOn.dist or espOn.tracer
 	local myRoot = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
 	local origin = myRoot and myRoot.Position or cam.CFrame.Position
 
@@ -756,6 +790,21 @@ RunService.RenderStepped:Connect(function()
 		local char, hum, hrp = t.model, t.hum, t.root
 		local e = esp[char] or makeEsp(char, t.name)
 		seen[char] = true
+
+		-- highlight: glows through walls and works even when the player is off screen
+		if espOn.hl and hum and hrp and hum.Health > 0 and (hrp.Position - origin).Magnitude <= MAX_DISTANCE then
+			if not e.hl or e.hl.Parent ~= char then
+				if e.hl then e.hl:Destroy() end
+				local h = Instance.new("Highlight")
+				h.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+				h.FillTransparency = 0.55 h.OutlineTransparency = 0
+				h.Adornee = char h.Parent = char
+				e.hl = h
+			end
+			e.hl.FillColor = espColor.hl e.hl.OutlineColor = espColor.hl e.hl.Enabled = true
+		elseif e.hl then
+			e.hl.Enabled = false
+		end
 
 		local center, onScreen
 		if anyOn and hum and hrp and hum.Health > 0
@@ -779,6 +828,20 @@ RunService.RenderStepped:Connect(function()
 				e.box.Visible = true
 			else
 				e.box.Visible = false
+			end
+
+			-- tracer
+			if espOn.tracer then
+				local vs = cam.ViewportSize
+				local fx, fy = vs.X / 2, vs.Y
+				local dx, dy = center.X - fx, bot.Y - fy
+				e.tracer.Size = UDim2.fromOffset(math.sqrt(dx * dx + dy * dy), 1.5)
+				e.tracer.Position = UDim2.fromOffset(fx + dx / 2, fy + dy / 2)
+				e.tracer.Rotation = math.deg(math.atan2(dy, dx))
+				e.tracer.BackgroundColor3 = espColor.tracer
+				e.tracer.Visible = true
+			else
+				e.tracer.Visible = false
 			end
 
 			-- name (above the head)
@@ -868,7 +931,7 @@ local function refreshFov()
 	end
 end
 
-local visCheckOn = false  -- Visual Check: only lock onto players you can see
+local visCheckOn = true   -- Wall Check: the Aimbot only locks onto players you can see, and the Ragebot only uses spots with a clear line to the head
 local teamCheckOn = true -- Team Check: never lock onto (or shoot) your own team, only the opposite team
 
 -- Reads which team a player is on. Works for Roblox Teams, team colors, and games that keep the team in an
@@ -996,20 +1059,21 @@ local rageHome                                 -- CFrame of where you were befor
 local rageAtTarget = false
 local rageNext = 0                             -- (kept for the toggle code)
 local rageTarget                               -- { model, hum, root, plr } currently being chased
-local rageCfg = { wall = true, lead = 0.06 }   -- wall = only use spots with a clear line to the head, lead = prediction in seconds
+local rageCfg = { lead = 0.06, rate = 60, hp = false, lastAng = 0, hopAt = 0 }   -- wall = only use spots with a clear line to the head, lead = prediction in seconds
 local rageParams = RaycastParams.new()
 rageParams.FilterType = Enum.RaycastFilterType.Exclude
 rageParams.IgnoreWater = true
 
 -- where the target's head will be a moment from now (so shots land on moving players)
 local function rageAimPoint(t)
-	local head = t.model:FindFirstChild("Head") or t.root
-	return head.Position + t.root.AssemblyLinearVelocity * rageCfg.lead
+	local part = getAimPart(t.model, t.root) -- Head or Torso, from the Aim spot setting in the AIM tab
+	return part.Position + t.root.AssemblyLinearVelocity * rageCfg.lead
 end
 
 local function rageStillValid(t)
 	if not t.plr then return false end -- skip bots/NPCs, real players only
 	if not t.model.Parent or not t.root.Parent or t.hum.Health <= 0 then return false end
+	if t.model:FindFirstChildOfClass("ForceField") then return false end
 	if t.plr and teamCheckOn and isTeammate(t.plr) then return false end
 	return true
 end
@@ -1026,21 +1090,25 @@ end
 
 RunService.Heartbeat:Connect(function()
 	if not (rageOn or voidOn) then return end
-	local myChar, _, myHrp = getChar()
-	if not myHrp then rageAtTarget = false rageTarget = nil return end
+	local myChar, myHum, myHrp = getChar()
+	if not myHrp or not myHum or myHum.Health <= 0 then rageAtTarget = false rageTarget = nil return end
 
-	-- target gone (died, left, teammate): move straight on to the next one without going back first
-	if rageTarget and not rageStillValid(rageTarget) then rageTarget = nil end
+	-- target died / left / became a teammate: drop it and pick the next one in this same frame
+	if rageTarget and not rageStillValid(rageTarget) then
+		rageTarget = nil
+		rageCfg.hopAt = 0 -- hop onto the next player right away
+	end
 
-	-- pick the nearest valid player inside the 450 stud radius
 	if not rageTarget then
 		local origin = myHrp.Position
-		local best, bestD
+		local best, bestScore
 		for _, t in ipairs(getTargets()) do
 			if rageStillValid(t) then
 				local d = (t.root.Position - origin).Magnitude
-				if d <= MAX_DISTANCE and (not bestD or d < bestD) then
-					best, bestD = t, d
+				if d <= MAX_DISTANCE then
+					-- Nearest: closest player. Lowest HP: weakest player (closest wins a tie)
+					local score = rageCfg.hp and (t.hum.Health * 1000 + d) or d
+					if not bestScore or score < bestScore then best, bestScore = t, score end
 				end
 			end
 		end
@@ -1049,6 +1117,8 @@ RunService.Heartbeat:Connect(function()
 			return
 		end
 		rageTarget = best
+		local chosen = best
+		best.hum.Died:Once(function() if rageTarget == chosen then rageTarget = nil end end) -- notices a kill instantly
 	end
 
 	if not rageAtTarget then
@@ -1056,11 +1126,13 @@ RunService.Heartbeat:Connect(function()
 		rageAtTarget = true
 	end
 
+	local now = os.clock()
 	local tPos = rageTarget.root.Position
 	local aim = rageAimPoint(rageTarget)
 
-	-- Void spam: most frames you sit in the void under the target, and now and then pop out next to them
-	if voidOn and math.random() >= VOID_CHANCE then
+	-- Void spam: you sit in the void and only pop out next to the target on a hop
+	local hopNow = now >= rageCfg.hopAt
+	if voidOn and (not hopNow or math.random() >= VOID_CHANCE) then
 		local voidY = math.max(workspace.FallenPartsDestroyHeight + 50, -3000) -- stays above the kill height
 		myHrp.CFrame = CFrame.lookAt(Vector3.new(tPos.X, voidY, tPos.Z), aim)
 		myHrp.AssemblyLinearVelocity = Vector3.zero
@@ -1068,23 +1140,37 @@ RunService.Heartbeat:Connect(function()
 		return
 	end
 
-	-- a new random spot around the target every frame. With Wall check on, up to 8 spots are tried
-	-- and the first one with a clear line to the head is used, so you never end up behind a wall.
-	rageParams.FilterDescendantsInstances = { myChar, rageTarget.model }
-	local pos
-	for _ = 1, rageCfg.wall and 8 or 1 do
-		local ang = math.random() * math.pi * 2
-		pos = tPos + Vector3.new(math.cos(ang) * RAGE_DISTANCE, 0, math.sin(ang) * RAGE_DISTANCE)
-		if not rageCfg.wall then break end
-		local eye = pos + Vector3.new(0, 1.5, 0)
-		if not workspace:Raycast(eye, aim - eye, rageParams) then break end
+	-- between hops you stay where you landed (and don't drift)
+	if not hopNow then
+		myHrp.AssemblyLinearVelocity = Vector3.zero
+		return
 	end
+	rageCfg.hopAt = now + 1 / rageCfg.rate
+
+	-- blink to a random spot around the target. Every hop goes to a different side (never next to the
+	-- last one), at a random distance and height, so it jumps around instead of circling. With Wall check
+	-- on, spots without a clear line to the head are skipped.
+	rageParams.FilterDescendantsInstances = { myChar, rageTarget.model }
+	local pos, ang
+	for attempt = 1, 10 do
+		local a = math.random() * math.pi * 2
+		local diff = math.abs((a - rageCfg.lastAng + math.pi) % (math.pi * 2) - math.pi)
+		if diff >= 0.9 or attempt >= 9 then
+			local r = RAGE_DISTANCE * (0.7 + math.random() * 0.6)
+			local cand = tPos + Vector3.new(math.cos(a) * r, -0.5 + math.random() * 2.5, math.sin(a) * r)
+			pos, ang = cand, a
+			if not visCheckOn then break end
+			local eye = cand + Vector3.new(0, 1.5, 0)
+			if not workspace:Raycast(eye, aim - eye, rageParams) then break end
+		end
+	end
+	rageCfg.lastAng = ang
 	myHrp.CFrame = CFrame.lookAt(pos, Vector3.new(aim.X, pos.Y, aim.Z))
 	myHrp.AssemblyLinearVelocity = Vector3.zero
 	myHrp.AssemblyAngularVelocity = Vector3.zero
 end)
 
--- camera stays on the target's head (runs after the default camera and the aimbot)
+-- camera stays on the target (runs after the default camera and the aimbot)
 RunService:BindToRenderStep("LuianRageAim", Enum.RenderPriority.Camera.Value + 2, function()
 	if not ((rageOn or voidOn) and RAGE_AIM_CAMERA and rageAtTarget and rageTarget) then return end
 	local cam = workspace.CurrentCamera
@@ -1208,10 +1294,10 @@ addToggle(subGroup, function(on) fovOn = on refreshFov() end, false, "fovCircle"
 local visRow = Instance.new("Frame")
 visRow.Position = UDim2.fromOffset(0, 36) visRow.Size = UDim2.new(1, 0, 0, 36)
 visRow.BackgroundTransparency = 1 visRow.Parent = subGroup
-local visLbl = label(visRow, "Visual Check", 13, Enum.Font.Gotham, GREY_TXT)
+local visLbl = label(visRow, "Wall Check", 13, Enum.Font.Gotham, GREY_TXT)
 visLbl.Position = UDim2.fromOffset(24, 10) visLbl.Size = UDim2.fromOffset(140, 20)
 visLbl.TextXAlignment = Enum.TextXAlignment.Left
-addToggle(visRow, function(on) visCheckOn = on end, false, "visCheck")
+addToggle(visRow, function(on) visCheckOn = on end, true, "visCheck")
 
 -- Team Check (only lock onto players on the opposite team)
 local teamRow = Instance.new("Frame")
@@ -1434,6 +1520,7 @@ addSlider(tr2, 10, 450, 50, function(v) triggerDelay = v / 1000 end, true, "trig
 
 -- RAGEBOT
 local rageRows = makePage("RAGEBOT")
+addSection(rageRows, "Ragebot")
 local rr1 = newRow(rageRows, "Ragebot", 40)
 addToggle(rr1, function(on)
 	rageOn = on
@@ -1443,12 +1530,6 @@ addToggle(rr1, function(on)
 		rageNext = 0
 	end
 end, false, "ragebot")
-local rr2 = newRow(rageRows, "Distance (studs)", 62)
-addSlider(rr2, 1, 30, RAGE_DISTANCE, function(v) RAGE_DISTANCE = v end, true, "rageDistance")
-local rrWall = newRow(rageRows, "Wall check", 40)
-addToggle(rrWall, function(on) rageCfg.wall = on end, true, "rageWallCheck")
-local rrLead = newRow(rageRows, "Prediction (ms)", 62)
-addSlider(rrLead, 0, 200, 60, function(v) rageCfg.lead = v / 1000 end, true, "ragePrediction")
 local rr3 = newRow(rageRows, "Void spam", 40)
 addToggle(rr3, function(on)
 	voidOn = on
@@ -1458,6 +1539,38 @@ addToggle(rr3, function(on)
 		rageNext = 0
 	end
 end, false, "voidSpam")
+addSection(rageRows, "Teleport")
+local rr2 = newRow(rageRows, "Distance (studs)", 62)
+addSlider(rr2, 1, 30, RAGE_DISTANCE, function(v) RAGE_DISTANCE = v end, true, "rageDistance")
+local rrRate = newRow(rageRows, "Teleports per second", 62)
+addSlider(rrRate, 5, 120, 60, function(v) rageCfg.rate = v end, true, "rageRate")
+addSection(rageRows, "Targeting")
+local rrPri = newRow(rageRows, "Target", 40)
+local priBtns = {}
+local function setPriority(name)
+	rageCfg.hp = (name == "Lowest HP")
+	for n, b in pairs(priBtns) do
+		local sel = (n == name)
+		tween(b, 0.2, { BackgroundColor3 = sel and WHITE or Color3.fromRGB(40, 40, 40), TextColor3 = sel and BLACK or INACTIVE })
+	end
+end
+for i, n in ipairs({ "Nearest", "Lowest HP" }) do
+	local b = Instance.new("TextButton")
+	b.AnchorPoint = Vector2.new(1, 0) b.Position = UDim2.new(1, -12 - (2 - i) * 86, 0, 9) b.Size = UDim2.fromOffset(80, 22)
+	b.BackgroundColor3 = Color3.fromRGB(40, 40, 40) b.AutoButtonColor = false b.Text = n
+	b.Font = Enum.Font.GothamBold b.TextSize = 12 b.TextColor3 = INACTIVE b.Parent = rrPri
+	corner(b, 6) stroke(b, 0.6)
+	b.Activated:Connect(function() setPriority(n) end)
+	priBtns[n] = b
+end
+setPriority("Nearest")
+cfgItems.ragePriority = {
+	kind = "string",
+	get = function() return rageCfg.hp and "Lowest HP" or "Nearest" end,
+	set = function(n) if priBtns[n] then setPriority(n) end end,
+}
+local rrLead = newRow(rageRows, "Prediction (ms)", 62)
+addSlider(rrLead, 0, 200, 60, function(v) rageCfg.lead = v / 1000 end, true, "ragePrediction")
 local rr4 = newRow(rageRows, "Team check", 40)
 addToggle(rr4, function(on)
 	teamCheckOn = on
@@ -1467,6 +1580,7 @@ end, true, "rageTeamCheck")
 
 -- CHARACTER
 local charRows = makePage("CHARACTER")
+addSection(charRows, "Movement")
 local rc1 = newRow(charRows, "WalkSpeed", 62)
 addToggle(rc1, function(on)
 	wsOn = on
@@ -1491,10 +1605,15 @@ local function espRow(name, key)
 	addColorDropdown(r, espColor[key], function(c) espColor[key] = c end, "esp_" .. key .. "_color")
 	addToggle(r, function(on) espOn[key] = on end, false, "esp_" .. key)
 end
+addSection(espRows, "Boxes and lines")
 espRow("2D Box", "box")
 espRow("Skeleton", "skel")
+espRow("Tracers", "tracer")
+addSection(espRows, "Labels")
 espRow("Name", "name")
 espRow("Distance", "dist")
+addSection(espRows, "Glow")
+espRow("Highlights", "hl")
 
 end -- end of TRIGGER/RAGEBOT/CHARACTER/ESP pages scope
 
