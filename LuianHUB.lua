@@ -2305,6 +2305,295 @@ do
 		dv.text.Text = inst:GetFullName() .. "\n\n" .. src
 	end)
 
+		-------- console: logs what the game sends and receives (remotes) and lists the scripts it can read
+	do
+		for _, c in ipairs(dv.win:GetChildren()) do
+			if c:IsA("GuiObject") and c ~= dv.bar then c.Name = "EX" end -- explorer pieces (hidden in console mode)
+		end
+		dSub.Visible = false
+
+		dv.entries, dv.paused, dv.started, dv.nextId, dv.budget, dv.mode = {}, false, false, 0, 40, "ex"
+		dv.t0 = os.clock()
+		dv.filter = ""
+
+		local function ser(v, d)
+			local t = typeof(v)
+			if t == "string" then
+				local str = v
+				if #str > 80 then str = string.sub(str, 1, 80) .. "..." end
+				return '"' .. str .. '"'
+			elseif t == "table" then
+				if d >= 2 then return "{...}" end
+				local parts, n = {}, 0
+				for k, x in pairs(v) do
+					n += 1
+					if n > 8 then table.insert(parts, "...") break end
+					table.insert(parts, (type(k) == "number" and "" or tostring(k) .. "=") .. ser(x, d + 1))
+				end
+				return "{" .. table.concat(parts, ", ") .. "}"
+			elseif t == "Instance" then
+				return v.ClassName .. ":" .. v.Name
+			end
+			return tostring(v)
+		end
+		local function preview(args)
+			local parts = {}
+			for i = 1, args.n do
+				local ok, str = pcall(ser, args[i], 0)
+				table.insert(parts, ok and str or "?")
+			end
+			local joined = table.concat(parts, ", ")
+			if #joined > 90 then joined = string.sub(joined, 1, 90) .. "..." end
+			return joined
+		end
+
+		-- mode switch (Explorer / Console) in the title bar
+		local function modeBtn(text, x)
+			local b = Instance.new("TextButton")
+			b.Position = UDim2.fromOffset(x, 5) b.Size = UDim2.fromOffset(62, 20) b.BackgroundColor3 = Color3.fromRGB(30, 30, 30)
+			b.AutoButtonColor = false b.Text = text b.Font = Enum.Font.GothamBold b.TextSize = 11 b.TextColor3 = GRAY b.Parent = dv.bar
+			corner(b, 5)
+			return b
+		end
+		dv.mEx, dv.mCon = modeBtn("Explorer", 150), modeBtn("Console", 216)
+
+		-- console widgets
+		local function cBtn(text, x, w)
+			local b = Instance.new("TextButton")
+			b.Name = "CON" b.Visible = false
+			b.Position = UDim2.fromOffset(x, 34) b.Size = UDim2.fromOffset(w, 24) b.BackgroundColor3 = Color3.fromRGB(36, 36, 36)
+			b.AutoButtonColor = false b.Text = text b.Font = Enum.Font.GothamBold b.TextSize = 11 b.TextColor3 = WHITE b.Parent = dv.win
+			corner(b, 5) stroke(b, 0.7)
+			b.MouseEnter:Connect(function() tween(b, 0.15, { BackgroundColor3 = Color3.fromRGB(60, 60, 60) }) end)
+			b.MouseLeave:Connect(function() tween(b, 0.2, { BackgroundColor3 = Color3.fromRGB(36, 36, 36) }) end)
+			return b
+		end
+		dv.fbox = Instance.new("TextBox")
+		dv.fbox.Name = "CON" dv.fbox.Visible = false
+		dv.fbox.Position = UDim2.fromOffset(8, 34) dv.fbox.Size = UDim2.fromOffset(132, 24)
+		dv.fbox.BackgroundColor3 = Color3.fromRGB(26, 26, 26) dv.fbox.TextColor3 = WHITE dv.fbox.PlaceholderText = "Filter..."
+		dv.fbox.PlaceholderColor3 = GRAY dv.fbox.Text = "" dv.fbox.Font = Enum.Font.Gotham dv.fbox.TextSize = 12
+		dv.fbox.ClearTextOnFocus = false dv.fbox.TextXAlignment = Enum.TextXAlignment.Left dv.fbox.Parent = dv.win
+		corner(dv.fbox, 5) stroke(dv.fbox, 0.7)
+		local fp = Instance.new("UIPadding") fp.PaddingLeft = UDim.new(0, 8) fp.Parent = dv.fbox
+		local bPause = cBtn("Pause", 146, 56)
+		local bClear = cBtn("Clear", 206, 56)
+		local bCopy = cBtn("Copy all", 266, 62)
+		local bSrc = cBtn("Source", 332, 56)
+		local bScripts = cBtn("Scripts", 392, 60)
+		dv.hookNote = label(dv.win, "", 10, Enum.Font.Gotham, GRAY)
+		dv.hookNote.Name = "CON" dv.hookNote.Visible = false dv.hookNote.Position = UDim2.fromOffset(456, 34)
+		dv.hookNote.Size = UDim2.fromOffset(76, 24) dv.hookNote.TextXAlignment = Enum.TextXAlignment.Left dv.hookNote.TextWrapped = true
+
+		dv.conList = panel(8, UDim2.new(0, 300, 1, -72))
+		dv.conList.Name = "CON" dv.conList.Visible = false
+		dv.conInfo = panel(316, UDim2.new(1, -324, 1, -72))
+		dv.conInfo.Name = "CON" dv.conInfo.Visible = false
+		do
+			local ll = Instance.new("UIListLayout") ll.SortOrder = Enum.SortOrder.LayoutOrder ll.Parent = dv.conList
+			local ip2 = Instance.new("UIPadding")
+			ip2.PaddingLeft = UDim.new(0, 8) ip2.PaddingTop = UDim.new(0, 6) ip2.PaddingRight = UDim.new(0, 8) ip2.Parent = dv.conInfo
+		end
+		dv.conText = label(dv.conInfo, "Calls the game makes to the server (and what it gets back) show up here. Click a line for details.", 11, Enum.Font.Code, Color3.fromRGB(210, 210, 210))
+		dv.conText.Size = UDim2.new(1, 0, 0, 0) dv.conText.AutomaticSize = Enum.AutomaticSize.Y dv.conText.TextWrapped = true
+		dv.conText.TextXAlignment = Enum.TextXAlignment.Left dv.conText.TextYAlignment = Enum.TextYAlignment.Top
+
+		function dv.setMode(m)
+			dv.mode = m
+			for _, c in ipairs(dv.win:GetChildren()) do
+				if c.Name == "EX" then c.Visible = (m == "ex") elseif c.Name == "CON" then c.Visible = (m == "con") end
+			end
+			tween(dv.mEx, 0.2, { BackgroundColor3 = m == "ex" and WHITE or Color3.fromRGB(30, 30, 30), TextColor3 = m == "ex" and BLACK or GRAY })
+			tween(dv.mCon, 0.2, { BackgroundColor3 = m == "con" and WHITE or Color3.fromRGB(30, 30, 30), TextColor3 = m == "con" and BLACK or GRAY })
+			if m == "con" then dv.startLogging() end
+		end
+		dv.mEx.Activated:Connect(function() dv.setMode("ex") end)
+		dv.mCon.Activated:Connect(function() dv.setMode("con") end)
+
+		-- reading a script (needs an executor with decompile)
+		local function readSource(scr)
+			if not scr then return "No script known for this entry." end
+			if typeof(scr) ~= "Instance" then return "Script: " .. tostring(scr) end
+			if not scr:IsA("LuaSourceContainer") then return scr:GetFullName() end
+			local dec = decompile
+			if not dec then return scr:GetFullName() .. "\n\nReading script code needs an executor with a decompile function." end
+			local ok, src = pcall(dec, scr)
+			if not ok or type(src) ~= "string" or src == "" then
+				return scr:GetFullName() .. "\n\nCould not read this script (server scripts are never sent to your client)."
+			end
+			if #src > 9000 then src = string.sub(src, 1, 9000) .. "\n-- cut: " .. (#src - 9000) .. " more characters" end
+			return scr:GetFullName() .. "\n\n" .. src
+		end
+
+		local function matches(e)
+			return dv.filter == "" or string.find(e.plain, dv.filter, 1, true) ~= nil
+		end
+		function dv.select(e)
+			dv.selE = e
+			for _, x in ipairs(dv.entries) do
+				if x.row then x.row.BackgroundTransparency = (x == e) and 0 or 1 end
+			end
+			dv.conText.Text = e.detail()
+		end
+		-- adds one line to the console
+		function dv.add(kind, name, plain, detail, scr, dim)
+			dv.nextId += 1
+			local e = { id = dv.nextId, plain = string.lower(plain), detail = detail, script = scr }
+			local list = dv.conList
+			local atBottom = list.CanvasPosition.Y + list.AbsoluteWindowSize.Y >= list.AbsoluteCanvasSize.Y - 30
+			local b = Instance.new("TextButton")
+			b.LayoutOrder = e.id b.Size = UDim2.new(1, 0, 0, 18) b.AutoButtonColor = false b.RichText = true
+			b.BackgroundColor3 = Color3.fromRGB(55, 55, 55) b.BackgroundTransparency = 1
+			b.Font = Enum.Font.Code b.TextSize = 11 b.TextColor3 = dim and GRAY or WHITE b.TextXAlignment = Enum.TextXAlignment.Left
+			b.TextTruncate = Enum.TextTruncate.AtEnd
+			b.Text = string.format('<font color="#777777">%6.2f</font>  <b>%s</b>  %s', os.clock() - dv.t0, kind, esc(name) .. "  " .. esc(plain))
+			b.Visible = matches(e)
+			b.Parent = list
+			local pd = Instance.new("UIPadding") pd.PaddingLeft = UDim.new(0, 5) pd.Parent = b
+			b.Activated:Connect(function() dv.select(e) end)
+			e.row = b
+			table.insert(dv.entries, e)
+			if #dv.entries > 400 then
+				local old = table.remove(dv.entries, 1)
+				if old.row then old.row:Destroy() end
+			end
+			if atBottom then
+				task.defer(function() list.CanvasPosition = Vector2.new(0, list.AbsoluteCanvasSize.Y) end)
+			end
+			return e
+		end
+		-- a remote call (outgoing FireServer / InvokeServer, or incoming OnClientEvent)
+		function dv.log(kind, remote, args, caller)
+			if dv.paused then return end
+			if dv.budget <= 0 then return end
+			dv.budget -= 1
+			local ok, name = pcall(function() return remote.Name end)
+			name = ok and name or "?"
+			local prev = preview(args)
+			dv.add(kind, name, prev, function()
+				local L = { "Time:    " .. string.format("%.2f", os.clock() - dv.t0), "Type:    " .. kind }
+				pcall(function()
+					table.insert(L, "Remote:  " .. remote:GetFullName())
+					table.insert(L, "Class:   " .. remote.ClassName)
+				end)
+				table.insert(L, "Caller:  " .. ((typeof(caller) == "Instance") and caller:GetFullName() or "unknown"))
+				table.insert(L, "")
+				table.insert(L, "Arguments (" .. args.n .. ")")
+				for i = 1, args.n do
+					local okS, str = pcall(ser, args[i], 0)
+					table.insert(L, "  [" .. i .. "] " .. (okS and str or "?") .. "   (" .. typeof(args[i]) .. ")")
+				end
+				if typeof(caller) == "Instance" then
+					table.insert(L, "")
+					table.insert(L, "Press Source to read the script that sent this.")
+				end
+				return table.concat(L, "\n")
+			end, caller, kind == "OnClientEvent")
+		end
+
+		function dv.startLogging()
+			if dv.started then return end
+			dv.started = true
+			local hooked = false
+			if type(hookmetamethod) == "function" and type(getnamecallmethod) == "function"
+				and type(checkcaller) == "function" and type(newcclosure) == "function" then
+				hooked = pcall(function()
+					local oldNC
+					oldNC = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
+						local m = getnamecallmethod()
+						if (m == "FireServer" or m == "InvokeServer") and not dv.paused and not checkcaller() then
+							local ok, cn = pcall(function() return self.ClassName end)
+							if ok and (cn == "RemoteEvent" or cn == "RemoteFunction") then
+								local args = table.pack(...)
+								local cs = type(getcallingscript) == "function" and getcallingscript() or nil
+								task.defer(dv.log, m, self, args, cs)
+								if type(setnamecallmethod) == "function" then setnamecallmethod(m) end
+							end
+						end
+						return oldNC(self, ...)
+					end))
+				end)
+			end
+			dv.hookNote.Text = hooked and "sent + received" or "received only (no hook)"
+			RunService.Heartbeat:Connect(function() dv.budget = 40 end) -- at most 40 new lines per frame
+			local function watch(r)
+				if r.ClassName == "RemoteEvent" then
+					r.OnClientEvent:Connect(function(...)
+						if not dv.paused then dv.log("OnClientEvent", r, table.pack(...), nil) end
+					end)
+				end
+			end
+			task.spawn(function()
+				local n = 0
+				for _, d in ipairs(game:GetDescendants()) do
+					n += 1
+					if n % 2000 == 0 then task.wait() end
+					pcall(watch, d)
+				end
+			end)
+			game.DescendantAdded:Connect(function(d) pcall(watch, d) end)
+			dv.add("info", "console started", hooked and "outgoing and incoming remotes are logged" or "this environment cannot hook outgoing calls, only incoming ones are logged", function()
+				return "Remote calls are logged here: what your client sends to the server (FireServer / InvokeServer) and what the server sends back (OnClientEvent).\n\nPress Scripts to list the scripts your client can read."
+			end, nil, true)
+		end
+
+		dv.fbox:GetPropertyChangedSignal("Text"):Connect(function()
+			dv.filter = string.lower(dv.fbox.Text)
+			for _, e in ipairs(dv.entries) do
+				if e.row then e.row.Visible = matches(e) end
+			end
+		end)
+		bPause.Activated:Connect(function()
+			dv.paused = not dv.paused
+			bPause.Text = dv.paused and "Resume" or "Pause"
+			bPause.TextColor3 = dv.paused and Color3.fromRGB(255, 255, 255) or WHITE
+		end)
+		bClear.Activated:Connect(function()
+			for _, e in ipairs(dv.entries) do if e.row then e.row:Destroy() end end
+			table.clear(dv.entries)
+			dv.selE = nil
+			dv.conText.Text = "Cleared."
+		end)
+		bCopy.Activated:Connect(function()
+			local L = {}
+			for _, e in ipairs(dv.entries) do table.insert(L, e.plain) end
+			local clip = setclipboard or toclipboard
+			if clip then pcall(clip, table.concat(L, "\n")) toast("Console copied", true)
+			else print(table.concat(L, "\n")) toast("No clipboard here - printed to Output", false) end
+		end)
+		bSrc.Activated:Connect(function()
+			local e = dv.selE
+			if not e then dv.conText.Text = "Click a line first." return end
+			dv.conText.Text = readSource(e.script)
+		end)
+		-- lists every script the client can see; click one to read it
+		bScripts.Activated:Connect(function()
+			task.spawn(function()
+				local list = {}
+				if type(getscripts) == "function" then
+					local ok, r = pcall(getscripts)
+					if ok and type(r) == "table" then list = r end
+				end
+				if #list == 0 then
+					local n = 0
+					for _, d in ipairs(game:GetDescendants()) do
+						n += 1
+						if n % 3000 == 0 then task.wait() end
+						if d:IsA("LocalScript") or d:IsA("ModuleScript") then table.insert(list, d) end
+					end
+				end
+				dv.add("info", "scripts", #list .. " scripts found", function() return #list .. " scripts the client can read. Click one below, then press Source to read it." end, nil, true)
+				for i, scr in ipairs(list) do
+					if i > 300 then break end
+					local okN, path = pcall(function() return scr:GetFullName() end)
+					path = okN and path or tostring(scr)
+					local cls = (typeof(scr) == "Instance") and scr.ClassName or "script"
+					dv.add("script", cls, path, function() return readSource(scr) end, scr, false)
+				end
+			end)
+		end)
+	end
+
 	-- window: open / close with a small pop, drag by the title bar
 	addToggle(daRow, function(on)
 		if on then
@@ -2312,6 +2601,7 @@ do
 			dv.scale.Scale = 0.92
 			tween(dv.scale, 0.3, { Scale = 1 }, Enum.EasingStyle.Back)
 			dv.refresh(nil)
+			dv.setMode(dv.mode)
 		else
 			dv.win.Visible = false
 		end
