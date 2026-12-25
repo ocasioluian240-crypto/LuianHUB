@@ -1185,8 +1185,42 @@ end
 -- runs just after the default camera script, so the camera snaps to the target every frame
 -- Aimbot ON = it locks. The FOV circle is optional: with it on, only targets inside the circle count;
 -- with it off, the player closest to your crosshair anywhere on screen (within MAX_DISTANCE) is locked.
+-- Anti katana: while another player (not a teammate, within range) has a katana out, the Aimbot, Silent aim and
+-- Ragebot are switched off. They come back by themselves as soon as nobody has a katana out any more.
+local antiKatana = { on = false, active = false, who = nil }
+do
+	local function hasKatana(plr)
+		local char = plr.Character
+		if not char then return false end
+		for _, c in ipairs(char:GetChildren()) do
+			if c:IsA("Tool") and string.find(string.lower(c.Name), "katana", 1, true) then return true end
+		end
+		return false
+	end
+	RunService.Heartbeat:Connect(function()
+		local found
+		if antiKatana.on then
+			local myRoot = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
+			for _, pl in ipairs(Players:GetPlayers()) do
+				if pl ~= player and hasKatana(pl) and not (teamCheckOn and isTeammate(pl)) then
+					local r = pl.Character and pl.Character:FindFirstChild("HumanoidRootPart")
+					if not (myRoot and r) or (r.Position - myRoot.Position).Magnitude <= MAX_DISTANCE then
+						found = pl
+						break
+					end
+				end
+			end
+		end
+		local was = antiKatana.active
+		antiKatana.active = found ~= nil
+		antiKatana.who = found and found.Name or nil
+		if found and not was then toast(found.Name .. " has a katana - aim paused", false) end
+		if was and not found then toast("Katana put away - aim back on", true) end
+	end)
+end
+
 RunService:BindToRenderStep("LuianAimAssist", Enum.RenderPriority.Camera.Value + 1, function(dt)
-	if not aimOn then
+	if not aimOn or antiKatana.active then
 		locked = false
 		return
 	end
@@ -1240,6 +1274,179 @@ RunService:BindToRenderStep("LuianAimAssist", Enum.RenderPriority.Camera.Value +
 	end
 end)
 
+---------------------------------------------------------------- features: silent aim + wall bang (changes where your shots go)
+local silent = { on = false, fovOn = true, radius = 128, spot = "Head", wall = false, target = nil, pos = nil,
+	holding = false, hrp = nil, cam = nil, camPos = nil, supported = false }
+do
+	-- second FOV circle, only for silent aim (it follows the mouse, or stays in the middle when the mouse is locked)
+	local circle = Instance.new("Frame")
+	circle.AnchorPoint = Vector2.new(0.5, 0.5) circle.Size = UDim2.fromOffset(silent.radius * 2, silent.radius * 2)
+	circle.Position = UDim2.fromScale(0.5, 0.5) circle.BackgroundTransparency = 1 circle.Visible = false circle.Parent = espLayer
+	local cc = Instance.new("UICorner") cc.CornerRadius = UDim.new(0.5, 0) cc.Parent = circle
+	local cs = stroke(circle, 0.35) cs.Thickness = 1.5
+	local csc = Instance.new("UIScale") csc.Parent = circle
+	silent.stroke = cs
+	local shown = false
+	function silent.refresh()
+		local show = silent.on and silent.fovOn
+		if show == shown then return end
+		shown = show
+		if show then
+			circle.Visible = true csc.Scale = 0.6
+			tween(csc, 0.45, { Scale = 1 }, Enum.EasingStyle.Back)
+		else
+			tween(csc, 0.25, { Scale = 0.7 })
+			task.delay(0.28, function() if not shown then circle.Visible = false end end)
+		end
+	end
+	function silent.setRadius(v)
+		silent.radius = v
+		circle.Size = UDim2.fromOffset(v * 2, v * 2)
+	end
+
+	local wallParams = RaycastParams.new()
+	wallParams.FilterType = Enum.RaycastFilterType.Include
+
+	local function silentPart(model, hrp)
+		if silent.spot == "Head" then return model:FindFirstChild("Head") or hrp end
+		return model:FindFirstChild("UpperTorso") or model:FindFirstChild("Torso") or hrp
+	end
+
+	-- every frame: which player / bot is inside the circle, and where is the spot to hit
+	RunService.RenderStepped:Connect(function()
+		local char = player.Character
+		local cam = workspace.CurrentCamera
+		silent.cam = cam
+		silent.camPos = cam.CFrame.Position
+		silent.hrp = char and char:FindFirstChild("HumanoidRootPart")
+		silent.holding = char ~= nil and char:FindFirstChildOfClass("Tool") ~= nil
+		if not (silent.on or silent.wall) then silent.target, silent.pos = nil, nil return end
+
+		local targets = getTargets()
+		if silent.wall then -- wall bang: rays only ever hit characters, never walls
+			local list = {}
+			for _, t in ipairs(targets) do table.insert(list, t.model) end
+			wallParams.FilterDescendantsInstances = list
+		end
+		if not silent.on or antiKatana.active then silent.target, silent.pos = nil, nil return end
+
+		local vs = cam.ViewportSize
+		local center
+		if UIS.MouseBehavior == Enum.MouseBehavior.LockCenter or UIS.TouchEnabled then
+			center = Vector2.new(vs.X / 2, vs.Y / 2)
+		else
+			center = UIS:GetMouseLocation()
+		end
+		circle.Position = UDim2.fromOffset(center.X, center.Y)
+		if visCheckOn and not silent.wall then rayParams.FilterDescendantsInstances = { char } end
+
+		local best, bestD
+		for _, t in ipairs(targets) do
+			local plr = t.plr
+			if not (plr and teamCheckOn and isTeammate(plr)) and t.hum and t.hum.Health > 0
+				and not t.model:FindFirstChildOfClass("ForceField")
+				and (t.root.Position - silent.camPos).Magnitude <= MAX_DISTANCE then
+				local pt = silentPart(t.model, t.root)
+				local sp, onScreen = cam:WorldToViewportPoint(pt.Position)
+				if onScreen then
+					local d = (Vector2.new(sp.X, sp.Y) - center).Magnitude
+					if (not silent.fovOn or d <= silent.radius) and (not bestD or d < bestD)
+						and (silent.wall or not visCheckOn or isVisible(t.model, pt, silent.camPos)) then
+						best, bestD = pt, d
+					end
+				end
+			end
+		end
+		silent.target = best
+		silent.pos = best and best.Position or nil
+		cs.Transparency = best and 0 or 0.35
+	end)
+
+	-- does this ray look like it comes from my gun (near my camera or near my character)?
+	local function fromGun(origin)
+		if not silent.holding then return false end
+		if silent.camPos and (origin - silent.camPos).Magnitude < 6 then return true end
+		local hrp = silent.hrp
+		return hrp ~= nil and (origin - hrp.Position).Magnitude < 25
+	end
+	local function aimedDir(origin, dirMag)
+		local to = silent.pos - origin
+		return to.Unit * math.max(dirMag, to.Magnitude + 5)
+	end
+
+	-- the hooks need an executor (hookmetamethod and friends); in a normal LocalScript they are skipped
+	local canHook = type(hookmetamethod) == "function" and type(getnamecallmethod) == "function"
+		and type(checkcaller) == "function" and type(newcclosure) == "function"
+	if canHook then
+		local ok = pcall(function()
+			local mouse = player:GetMouse()
+			local oldIndex, oldNamecall
+			oldIndex = hookmetamethod(game, "__index", newcclosure(function(self, key)
+				if silent.on and silent.pos and silent.holding and self == mouse and not checkcaller() then
+					if key == "Hit" then return CFrame.new(silent.pos) end
+					if key == "Target" then return silent.target end
+					if key == "UnitRay" then return Ray.new(silent.camPos, (silent.pos - silent.camPos).Unit) end
+				end
+				return oldIndex(self, key)
+			end))
+			oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
+				local m = getnamecallmethod()
+				if not (silent.holding and (silent.on or silent.wall)) or checkcaller() then return oldNamecall(self, ...) end
+				local aim = silent.on and silent.pos
+				if self == workspace then
+					if m == "Raycast" then
+						local origin, dir, params = ...
+						if typeof(origin) == "Vector3" and typeof(dir) == "Vector3" and fromGun(origin) then
+							if aim then dir = aimedDir(origin, dir.Magnitude) end
+							if silent.wall then params = wallParams end
+							return oldNamecall(self, origin, dir, params)
+						end
+					elseif m == "FindPartOnRay" or m == "FindPartOnRayWithIgnoreList" or m == "FindPartOnRayWithWhitelist" then
+						local ray = ...
+						if typeof(ray) == "Ray" and fromGun(ray.Origin) then
+							if aim then ray = Ray.new(ray.Origin, aimedDir(ray.Origin, ray.Direction.Magnitude)) end
+							if silent.wall and type(setnamecallmethod) == "function" then
+								setnamecallmethod("FindPartOnRayWithWhitelist")
+								return oldNamecall(self, ray, wallParams.FilterDescendantsInstances)
+							end
+							return oldNamecall(self, ray, select(2, ...))
+						end
+					end
+				elseif aim and self == silent.cam and (m == "ViewportPointToRay" or m == "ScreenPointToRay") then
+					local ray = oldNamecall(self, ...)
+					return Ray.new(ray.Origin, (silent.pos - ray.Origin).Unit * ray.Direction.Magnitude)
+				end
+				return oldNamecall(self, ...)
+			end))
+		end)
+		silent.supported = ok
+	end
+
+	-- bullets that are real parts (named bullet / projectile / rocket ...): turn the collision off (wall bang)
+	-- and point them at the target (silent aim) the moment they appear next to you
+	workspace.DescendantAdded:Connect(function(o)
+		if not (silent.on or silent.wall) or not o:IsA("BasePart") or not silent.holding then return end
+		local n = string.lower(o.Name)
+		if not (string.find(n, "bullet") or string.find(n, "projectile") or string.find(n, "rocket")
+			or string.find(n, "missile") or string.find(n, "pellet") or string.find(n, "arrow")) then return end
+		task.defer(function()
+			if not o.Parent then return end
+			local hrp = silent.hrp
+			if not hrp or (o.Position - hrp.Position).Magnitude > 30 then return end
+			if silent.wall then pcall(function() o.CanCollide = false end) end
+			if silent.on and silent.pos then
+				local speed = o.AssemblyLinearVelocity.Magnitude
+				if speed > 5 then
+					pcall(function()
+						o.CFrame = CFrame.lookAt(o.Position, silent.pos)
+						o.AssemblyLinearVelocity = (silent.pos - o.Position).Unit * speed
+					end)
+				end
+			end
+		end)
+	end)
+end
+
 ---------------------------------------------------------------- features: ragebot (teleports to a new random spot around the target every frame, always facing their head)
 local rageOn = false
 local voidOn = false -- Void spam: sit in the void and randomly pop out next to the target
@@ -1250,7 +1457,7 @@ local rageHome                                 -- CFrame of where you were befor
 local rageAtTarget = false
 local rageNext = 0                             -- (kept for the toggle code)
 local rageTarget                               -- { model, hum, root, plr } currently being chased
-local rageCfg = { lead = 0.06, rate = 60, hp = false, lastDir = nil, hopAt = 0 }   -- wall = only use spots with a clear line to the head, lead = prediction in seconds
+local rageCfg = { lead = 0.06, rate = 60, hp = false, lastDir = nil, hopAt = 0, desync = true, homeCF = nil, homeVel = nil }   -- wall = only use spots with a clear line to the head, lead = prediction in seconds
 local rageParams = RaycastParams.new()
 rageParams.FilterType = Enum.RaycastFilterType.Exclude
 rageParams.IgnoreWater = true
@@ -1271,15 +1478,23 @@ end
 
 local function rageReturn(myHrp)
 	if rageAtTarget and rageHome and myHrp then
-		myHrp.CFrame = rageHome
+		myHrp.CFrame = (rageCfg.desync and rageCfg.homeCF) or rageHome
 		myHrp.AssemblyLinearVelocity = Vector3.zero
 		myHrp.AssemblyAngularVelocity = Vector3.zero
 	end
 	rageAtTarget = false
 	rageTarget = nil
+	rageCfg.homeCF = nil
 end
 
 RunService.Heartbeat:Connect(function()
+	if antiKatana.active and (rageOn or voidOn) then
+		if rageAtTarget then
+			local _, _, h = getChar()
+			rageReturn(h) -- back to where you were, then stay off until the katana is gone
+		end
+		return
+	end
 	if not (rageOn or voidOn) then return end
 	local myChar, myHum, myHrp = getChar()
 	if not myHrp or not myHum or myHum.Health <= 0 then rageAtTarget = false rageTarget = nil return end
@@ -1318,11 +1533,17 @@ RunService.Heartbeat:Connect(function()
 	end
 
 	local now = os.clock()
+	-- desync: remember where you really are. You are put back there before the next frame is drawn, so on your
+	-- screen you never move, while the position that gets sent out (and your gun) is at the target
+	if rageCfg.desync then
+		rageCfg.homeCF = myHrp.CFrame
+		rageCfg.homeVel = myHrp.AssemblyLinearVelocity
+	end
 	local tPos = rageTarget.root.Position
 	local aim = rageAimPoint(rageTarget)
 
 	-- Void spam: you sit in the void and only pop out next to the target on a hop
-	local hopNow = now >= rageCfg.hopAt
+	local hopNow = rageCfg.desync or now >= rageCfg.hopAt
 	if voidOn and (not hopNow or math.random() >= VOID_CHANCE) then
 		local voidY = math.max(workspace.FallenPartsDestroyHeight + 50, -3000) -- stays above the kill height
 		myHrp.CFrame = CFrame.lookAt(Vector3.new(tPos.X, voidY, tPos.Z), aim)
@@ -1372,6 +1593,18 @@ RunService.Heartbeat:Connect(function()
 	myHrp.AssemblyAngularVelocity = Vector3.zero
 end)
 
+-- desync: put your character back at its real spot before the camera and the screen are updated
+RunService:BindToRenderStep("LuianRageHome", Enum.RenderPriority.First.Value, function()
+	local cf = rageCfg.homeCF
+	if not cf then return end
+	local _, _, hrp = getChar()
+	if hrp then
+		hrp.CFrame = cf
+		hrp.AssemblyLinearVelocity = rageCfg.homeVel or Vector3.zero
+	end
+	if not (rageOn or voidOn) or not rageAtTarget then rageCfg.homeCF = nil end
+end)
+
 -- camera stays on the target (runs after the default camera and the aimbot)
 RunService:BindToRenderStep("LuianRageAim", Enum.RenderPriority.Camera.Value + 2, function()
 	if not ((rageOn or voidOn) and RAGE_AIM_CAMERA and rageAtTarget and rageTarget) then return end
@@ -1405,9 +1638,9 @@ end
 -- click random buttons on screen. It is now only used when the mouse is locked to the screen center
 -- (first person / shift lock, cursor hidden) and never over a button. Otherwise the held tool is activated,
 -- which sends no mouse input at all.
-local function triggerClick()
+local function triggerClick(forceTool)
 	if UIS:GetFocusedTextBox() then return end
-	if type(mouse1click) == "function" and UIS.MouseBehavior == Enum.MouseBehavior.LockCenter and not mouseOverButton() then
+	if not forceTool and type(mouse1click) == "function" and UIS.MouseBehavior == Enum.MouseBehavior.LockCenter and not mouseOverButton() then
 		pcall(mouse1click)
 		return
 	end
@@ -1466,6 +1699,14 @@ RunService.Heartbeat:Connect(function()
 	if not (rageOn or voidOn) or not rageAtTarget or visible or loading then return end
 	local now = os.clock()
 	if now - rageShotAt < RAGE_SHOOT_DELAY then return end
+	if rageCfg.desync then
+		-- the shot leaves from the target's spot, so a wall between your screen position and them does not matter
+		if rageTarget and rageTarget.plr then
+			triggerClick(true)
+			rageShotAt = now
+		end
+		return
+	end
 	local model = targetUnderCrosshair(true) -- the ragebot keeps the camera on the target, so use the screen center
 	if model and Players:GetPlayerFromCharacter(model) then
 		triggerClick()
@@ -1510,6 +1751,10 @@ task.spawn(function()
 end)
 
 addToggle(newRow(aimRows, "Wall check", 40), function(on) visCheckOn = on end, true, "visCheck")
+addToggle(newRow(aimRows, "Anti katana", 40), function(on) antiKatana.on = on end, false, "antiKatana")
+local katanaNote = label(newRow(aimRows, "", 36), "Pauses Aimbot, Silent aim and Ragebot while another player has a katana out.", 11, Enum.Font.Gotham, GRAY)
+katanaNote.Position = UDim2.fromOffset(12, 4) katanaNote.Size = UDim2.new(1, -24, 1, -8)
+katanaNote.TextWrapped = true katanaNote.TextXAlignment = Enum.TextXAlignment.Left katanaNote.TextYAlignment = Enum.TextYAlignment.Top
 
 -- Aim spot (where the aimbot locks: Head or Torso)
 local spotRow = newRow(aimRows, "Aim spot", 40)
@@ -1551,6 +1796,40 @@ end, true, "fovSize")
 local fovColorRow = newRow(aimRows, "Circle color", ESP_CLOSED, true)
 addColorDropdown(fovColorRow, WHITE, function(c) fovStroke.Color = c end, "fovColor")
 
+addSection(aimRows, "Silent aim")
+addToggle(newRow(aimRows, "Silent aim", 40), function(on)
+	silent.on = on
+	silent.refresh()
+	if on and not silent.supported then toast("Silent aim needs an executor (hook functions)", false) end
+end, false, "silentAim")
+local silentSpotRow = newRow(aimRows, "Silent spot", 40)
+local silentBtns = {}
+local function setSilentSpot(name)
+	silent.spot = name
+	for n, b in pairs(silentBtns) do
+		local sel = (n == name)
+		tween(b, 0.2, { BackgroundColor3 = sel and WHITE or Color3.fromRGB(40, 40, 40), TextColor3 = sel and BLACK or INACTIVE })
+	end
+end
+for i, n in ipairs({ "Head", "Torso" }) do
+	local b = Instance.new("TextButton")
+	b.AnchorPoint = Vector2.new(1, 0) b.Position = UDim2.new(1, -12 - (2 - i) * 64, 0, 9) b.Size = UDim2.fromOffset(58, 22)
+	b.BackgroundColor3 = Color3.fromRGB(40, 40, 40) b.AutoButtonColor = false b.Text = n
+	b.Font = Enum.Font.GothamBold b.TextSize = 12 b.TextColor3 = INACTIVE b.Parent = silentSpotRow
+	corner(b, 5) stroke(b, 0.6)
+	b.Activated:Connect(function() setSilentSpot(n) end)
+	silentBtns[n] = b
+end
+setSilentSpot("Head")
+cfgItems.silentSpot = {
+	kind = "string",
+	get = function() return silent.spot end,
+	set = function(n) if silentBtns[n] then setSilentSpot(n) end end,
+}
+addToggle(newRow(aimRows, "Silent FOV circle", 40), function(on) silent.fovOn = on silent.refresh() end, true, "silentFov")
+addSlider(newRow(aimRows, "Silent FOV size", 62), 10, 500, 128, function(v) silent.setRadius(v) end, true, "silentFovSize")
+addColorDropdown(newRow(aimRows, "Silent FOV color", ESP_CLOSED, true), WHITE, function(c) silent.stroke.Color = c end, "silentFovColor")
+
 end -- end of AIM page scope
 
 do -- (TRIGGER/RAGEBOT/CHARACTER/ESP pages scoped so its locals do not count toward the 200-local limit)
@@ -1586,6 +1865,10 @@ addToggle(rr3, function(on)
 		rageNext = 0
 	end
 end, false, "voidSpam")
+addToggle(newRow(rageRows, "Stay in place (desync)", 40), function(on)
+	rageCfg.desync = on
+	if not on then rageCfg.homeCF = nil end
+end, true, "rageDesync")
 addSection(rageRows, "Teleport")
 local rr2 = newRow(rageRows, "Distance (studs)", 62)
 addSlider(rr2, 1, 30, RAGE_DISTANCE, function(v) RAGE_DISTANCE = v end, true, "rageDistance")
@@ -1798,6 +2081,15 @@ do
 	addColorDropdown(newRow(rows, "Color", ESP_CLOSED, true), WHITE, function(c) xh.color = c layoutXh() end, "xhColor")
 
 	-------- developer admin: an explorer window to browse the game's files
+	addSection(rows, "Wall bang")
+	addToggle(newRow(rows, "Wall bang", 40), function(on)
+		silent.wall = on
+		if on and not silent.supported then toast("Wall bang needs an executor (hook functions)", false) end
+	end, false, "wallbang")
+	local wbNote = label(newRow(rows, "", 46), "Your shots pass through walls and only hit players and bots. Works with guns that fire rays or bullet parts.", 11, Enum.Font.Gotham, GRAY)
+	wbNote.Position = UDim2.fromOffset(12, 6) wbNote.Size = UDim2.new(1, -24, 1, -12)
+	wbNote.TextWrapped = true wbNote.TextXAlignment = Enum.TextXAlignment.Left wbNote.TextYAlignment = Enum.TextYAlignment.Top
+
 	addSection(rows, "Developer admin")
 	local daRow = newRow(rows, "Developer admin", 40)
 	local daNote = label(newRow(rows, "", 58), "Opens an explorer: browse the folders, models, scripts and values your client can see, with their properties.", 11, Enum.Font.Gotham, GRAY)
