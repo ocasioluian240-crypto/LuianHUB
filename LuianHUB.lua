@@ -1457,15 +1457,29 @@ local rageHome                                 -- CFrame of where you were befor
 local rageAtTarget = false
 local rageNext = 0                             -- (kept for the toggle code)
 local rageTarget                               -- { model, hum, root, plr } currently being chased
-local rageCfg = { lead = 0.06, rate = 60, hp = false, lastDir = nil, hopAt = 0, desync = true, homeCF = nil, homeVel = nil }   -- wall = only use spots with a clear line to the head, lead = prediction in seconds
+local rageCfg = { lead = 0.06, rate = 60, hp = false, pri = "Nearest", lastDir = nil, hopAt = 0, desync = true, homeCF = nil, homeVel = nil,
+	auto = true, ping = 0.05, equip = true, equipAt = 0, behind = true }   -- wall = only use spots with a clear line to the head, lead = prediction in seconds
 local rageParams = RaycastParams.new()
 rageParams.FilterType = Enum.RaycastFilterType.Exclude
 rageParams.IgnoreWater = true
 
+-- current ping in seconds, refreshed twice a second (used by Auto prediction)
+task.spawn(function()
+	local ok, item = pcall(function() return game:GetService("Stats").Network.ServerStatsItem["Data Ping"] end)
+	while gui.Parent do
+		if ok and item then
+			local okV, v = pcall(function() return item:GetValue() end)
+			if okV and type(v) == "number" then rageCfg.ping = math.clamp(v / 1000, 0, 0.3) end
+		end
+		task.wait(0.5)
+	end
+end)
+
 -- where the target's head will be a moment from now (so shots land on moving players)
 local function rageAimPoint(t)
 	local part = getAimPart(t.model, t.root) -- Head or Torso, from the Aim spot setting in the AIM tab
-	return part.Position + t.root.AssemblyLinearVelocity * rageCfg.lead
+	local lead = rageCfg.auto and (rageCfg.ping * 0.5 + 0.03) or rageCfg.lead -- auto: half the round trip plus a frame
+	return part.Position + t.root.AssemblyLinearVelocity * lead
 end
 
 local function rageStillValid(t)
@@ -1513,7 +1527,14 @@ RunService.Heartbeat:Connect(function()
 				local d = (t.root.Position - origin).Magnitude
 				if d <= MAX_DISTANCE then
 					-- Nearest: closest player. Lowest HP: weakest player (closest wins a tie)
-					local score = rageCfg.hp and (t.hum.Health * 1000 + d) or d
+					local score
+					if rageCfg.pri == "Crosshair" then
+						local cam = workspace.CurrentCamera
+						local to = (t.root.Position - cam.CFrame.Position).Unit
+						score = -cam.CFrame.LookVector:Dot(to) * 1000 + d * 0.01
+					else
+						score = rageCfg.hp and (t.hum.Health * 1000 + d) or d
+					end
 					if not bestScore or score < bestScore then best, bestScore = t, score end
 				end
 			end
@@ -1533,6 +1554,13 @@ RunService.Heartbeat:Connect(function()
 	end
 
 	local now = os.clock()
+	-- no gun in your hands: equip the first tool from your backpack (checked twice a second)
+	if rageCfg.equip and now - rageCfg.equipAt > 0.5 and not myChar:FindFirstChildOfClass("Tool") then
+		rageCfg.equipAt = now
+		local bp = player:FindFirstChildOfClass("Backpack")
+		local tool = bp and bp:FindFirstChildOfClass("Tool")
+		if tool then pcall(function() myHum:EquipTool(tool) end) end
+	end
 	-- desync: remember where you really are. You are put back there before the next frame is drawn, so on your
 	-- screen you never move, while the position that gets sent out (and your gun) is at the target
 	if rageCfg.desync then
@@ -1573,6 +1601,11 @@ RunService.Heartbeat:Connect(function()
 		elseif roll < 0.45 then el = -(0.4 + math.random() * 0.9)
 		else el = (math.random() - 0.5) * 0.7 end
 		local az = math.random() * math.pi * 2
+		if rageCfg.behind and math.random() < 0.4 then
+			-- 4 hops in 10 land behind the target, where they are not looking
+			local look = rageTarget.root.CFrame.LookVector
+			az = math.atan2(-look.Z, -look.X) + (math.random() - 0.5) * 1.6
+		end
 		local d = Vector3.new(math.cos(az) * math.cos(el), math.sin(el), math.sin(az) * math.cos(el))
 		local last = rageCfg.lastDir
 		if not last or d:Dot(last) < 0.45 or attempt >= 10 then
@@ -1869,6 +1902,9 @@ addToggle(newRow(rageRows, "Stay in place (desync)", 40), function(on)
 	rageCfg.desync = on
 	if not on then rageCfg.homeCF = nil end
 end, true, "rageDesync")
+addToggle(newRow(rageRows, "Auto equip gun", 40), function(on) rageCfg.equip = on end, true, "rageEquip")
+addToggle(newRow(rageRows, "Prefer behind target", 40), function(on) rageCfg.behind = on end, true, "rageBehind")
+addSlider(newRow(rageRows, "Shoot delay (ms)", 62), 0, 100, 25, function(v) RAGE_SHOOT_DELAY = v / 1000 end, true, "rageShootDelay")
 addSection(rageRows, "Teleport")
 local rr2 = newRow(rageRows, "Distance (studs)", 62)
 addSlider(rr2, 1, 30, RAGE_DISTANCE, function(v) RAGE_DISTANCE = v end, true, "rageDistance")
@@ -1879,14 +1915,15 @@ local rrPri = newRow(rageRows, "Target", 40)
 local priBtns = {}
 local function setPriority(name)
 	rageCfg.hp = (name == "Lowest HP")
+	rageCfg.pri = name
 	for n, b in pairs(priBtns) do
 		local sel = (n == name)
 		tween(b, 0.2, { BackgroundColor3 = sel and WHITE or Color3.fromRGB(40, 40, 40), TextColor3 = sel and BLACK or INACTIVE })
 	end
 end
-for i, n in ipairs({ "Nearest", "Lowest HP" }) do
+for i, n in ipairs({ "Nearest", "Lowest HP", "Crosshair" }) do
 	local b = Instance.new("TextButton")
-	b.AnchorPoint = Vector2.new(1, 0) b.Position = UDim2.new(1, -12 - (2 - i) * 86, 0, 9) b.Size = UDim2.fromOffset(80, 22)
+	b.AnchorPoint = Vector2.new(1, 0) b.Position = UDim2.new(1, -12 - (3 - i) * 74, 0, 9) b.Size = UDim2.fromOffset(68, 22)
 	b.BackgroundColor3 = Color3.fromRGB(40, 40, 40) b.AutoButtonColor = false b.Text = n
 	b.Font = Enum.Font.GothamBold b.TextSize = 12 b.TextColor3 = INACTIVE b.Parent = rrPri
 	corner(b, 6) stroke(b, 0.6)
@@ -1896,10 +1933,11 @@ end
 setPriority("Nearest")
 cfgItems.ragePriority = {
 	kind = "string",
-	get = function() return rageCfg.hp and "Lowest HP" or "Nearest" end,
+	get = function() return rageCfg.pri or (rageCfg.hp and "Lowest HP" or "Nearest") end,
 	set = function(n) if priBtns[n] then setPriority(n) end end,
 }
-local rrLead = newRow(rageRows, "Prediction (ms)", 62)
+addToggle(newRow(rageRows, "Auto prediction (ping)", 40), function(on) rageCfg.auto = on end, true, "rageAutoPred")
+local rrLead = newRow(rageRows, "Manual prediction (ms)", 62)
 addSlider(rrLead, 0, 200, 60, function(v) rageCfg.lead = v / 1000 end, true, "ragePrediction")
 local rr4 = newRow(rageRows, "Team check", 40)
 addToggle(rr4, function(on)
@@ -2010,6 +2048,8 @@ do -- VISUAL tab (scoped so these locals do not count toward the 200-local limit
 	addSection(rows, "Performance")
 	addToggle(newRow(rows, "No textures", 40), function(on)
 		if on then
+			local mc = cfgItems.minecraft
+			if mc and mc.get() then toastMuted = true mc.set(false) toastMuted = false end
 			for _, o in ipairs(workspace:GetDescendants()) do strip(o) end
 			conn = workspace.DescendantAdded:Connect(function(o) task.defer(strip, o) end)
 		else
@@ -2018,6 +2058,74 @@ do -- VISUAL tab (scoped so these locals do not count toward the 200-local limit
 			table.clear(saved)
 		end
 	end, false, "noTextures")
+
+	addSection(rows, "Look")
+	-- blurry textures: a blur over the 3D world (the menu itself stays sharp)
+	local blur, blurSize = nil, 14
+	addToggle(newRow(rows, "Blurry textures", 40), function(on)
+		if on then
+			blur = blur or Instance.new("BlurEffect")
+			blur.Name = "LuianBlur" blur.Size = blurSize blur.Parent = Lighting
+		elseif blur then
+			blur.Parent = nil
+		end
+	end, false, "blurry")
+	addSlider(newRow(rows, "Blur amount", 62), 1, 40, 14, function(v)
+		blurSize = v
+		if blur then blur.Size = v end
+	end, true, "blurAmount")
+
+	-- minecraft textures: every block gets a blocky game material picked from its color (green = grass, gray = stone,
+	-- brown = planks, yellow = sand, red = brick). Players and bots are left alone. Turning it off puts everything back.
+	local mcSaved, mcConn = {}, nil
+	local function inCharacter(o)
+		local m = o:FindFirstAncestorOfClass("Model")
+		while m do
+			if m:FindFirstChildOfClass("Humanoid") then return true end
+			m = m:FindFirstAncestorOfClass("Model")
+		end
+		return false
+	end
+	local function mcMaterial(c)
+		local h, sat, v = c:ToHSV()
+		if sat < 0.2 then return v > 0.85 and Enum.Material.Concrete or Enum.Material.Cobblestone end
+		if h >= 0.2 and h <= 0.46 then return Enum.Material.Grass end
+		if h < 0.04 or h > 0.92 then return Enum.Material.Brick end
+		if h < 0.13 then return v < 0.65 and Enum.Material.WoodPlanks or Enum.Material.Sand end
+		if h < 0.2 then return Enum.Material.Sand end
+		return Enum.Material.Cobblestone
+	end
+	local function mcApply(o)
+		if o:IsA("BasePart") and not o:IsA("Terrain") and not inCharacter(o) then
+			table.insert(mcSaved, { o, "Material", o.Material })
+			o.Material = mcMaterial(o.Color)
+		end
+	end
+	addToggle(newRow(rows, "Minecraft textures", 40), function(on)
+		if on then
+			local nt = cfgItems.noTextures -- the two looks would fight over materials
+			if nt and nt.get() then toastMuted = true nt.set(false) toastMuted = false end
+			task.spawn(function()
+				local n = 0
+				for _, o in ipairs(workspace:GetDescendants()) do
+					n += 1
+					if n % 1500 == 0 then task.wait() end
+					mcApply(o)
+				end
+			end)
+			mcConn = workspace.DescendantAdded:Connect(function(o) task.defer(mcApply, o) end)
+		else
+			if mcConn then mcConn:Disconnect() mcConn = nil end
+			local list = mcSaved
+			mcSaved = {}
+			task.spawn(function()
+				for i, sv in ipairs(list) do
+					if i % 1500 == 0 then task.wait() end
+					pcall(function() sv[1][sv[2]] = sv[3] end)
+				end
+			end)
+		end
+	end, false, "minecraft")
 end
 
 ---------------------------------------------------------------- MISC tab: crosshair + developer admin (explorer)
