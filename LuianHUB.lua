@@ -1166,6 +1166,8 @@ rayParams.IgnoreWater = true
 rayParams.RespectCanCollide = true -- non-solid stuff (hats, decor) doesn't block the check
 
 local aimSpot = "Head" -- "Head" or "Torso" (changed by the Aim spot buttons)
+local rageOn, voidOn = false, false -- Ragebot / Void spam switches (used by the aimbot code above them)
+local aimFaceBody = false -- Turn body to target (AIM tab)
 local aimSmooth = 0   -- 0 = instant lock, 100 = smoothest (changed by the Smoothness slider)
 
 -- the body part the aimbot locks onto
@@ -1219,7 +1221,7 @@ do
 	end)
 end
 
-RunService:BindToRenderStep("LuianAimAssist", Enum.RenderPriority.Camera.Value + 1, function(dt)
+RunService:BindToRenderStep("LuianAimAssist", Enum.RenderPriority.Last.Value - 10, function(dt)
 	if not aimOn or antiKatana.active then
 		locked = false
 		return
@@ -1265,11 +1267,16 @@ RunService:BindToRenderStep("LuianAimAssist", Enum.RenderPriority.Camera.Value +
 	if best then
 		local goal = CFrame.lookAt(cam.CFrame.Position, best.Position)
 		if aimSmooth <= 0 then
-			cam.CFrame = goal -- instant lock
+			cam.CFrame = goal -- instant lock: the whole view turns to the target
+			cam.Focus = CFrame.new(best.Position)
 		else
 			-- higher smoothness = slower turn (frame-rate independent)
 			local speed = 0.6 + 39.4 * (1 - aimSmooth / 100) ^ 2
 			cam.CFrame = cam.CFrame:Lerp(goal, 1 - math.exp(-speed * dt))
+		end
+		-- optional: the character turns to face the target too (not while the Ragebot is moving you around)
+		if aimFaceBody and myRoot and not (rageOn or voidOn) then
+			myRoot.CFrame = CFrame.lookAt(myRoot.Position, Vector3.new(best.Position.X, myRoot.Position.Y, best.Position.Z))
 		end
 	end
 end)
@@ -1448,8 +1455,8 @@ do
 end
 
 ---------------------------------------------------------------- features: ragebot (teleports to a new random spot around the target every frame, always facing their head)
-local rageOn = false
-local voidOn = false -- Void spam: sit in the void and randomly pop out next to the target
+rageOn = false
+voidOn = false -- Void spam: sit in the void and randomly pop out next to the target
 local VOID_CHANCE = 0.25 -- chance per frame to pop out next to the target (the rest of the frames are spent in the void)
 local RAGE_DISTANCE = 5 -- studs: how close to the target each random spot is (slider in the RAGEBOT tab)
 local RAGE_AIM_CAMERA = true                   -- keep the camera locked on the target's head
@@ -1817,6 +1824,8 @@ cfgItems.aimSpot = {
 	set = function(n) if spotBtns[n] then setSpot(n) end end,
 }
 
+addToggle(newRow(aimRows, "Turn body to target", 40), function(on) aimFaceBody = on end, false, "aimFaceBody")
+
 -- smoothness (0 = instant lock, 100 = smoothest)
 addSlider(newRow(aimRows, "Smoothness", 62), 0, 100, 0, function(v) aimSmooth = v end, true, "aimSmooth")
 
@@ -2060,20 +2069,44 @@ do -- VISUAL tab (scoped so these locals do not count toward the 200-local limit
 	end, false, "noTextures")
 
 	addSection(rows, "Look")
-	-- blurry textures: a blur over the 3D world (the menu itself stays sharp)
-	local blur, blurSize = nil, 14
-	addToggle(newRow(rows, "Blurry textures", 40), function(on)
-		if on then
-			blur = blur or Instance.new("BlurEffect")
-			blur.Name = "LuianBlur" blur.Size = blurSize blur.Parent = Lighting
-		elseif blur then
-			blur.Parent = nil
+	-- blurry textures: lowers the texture detail (the graphics quality level), so surfaces turn soft and smeared.
+	-- The screen itself is NOT blurred, the picture stays sharp. Level 1 = a little soft, 10 = as blurry as it gets.
+	local blurAmount, blurOn, prevQuality, prevMesh = 7, false, nil, nil
+	local function applyBlur()
+		local ok, r = pcall(function() return settings().Rendering end)
+		if not ok or not r then return end
+		if blurOn then
+			if prevQuality == nil then
+				pcall(function() prevQuality = r.QualityLevel end)
+				pcall(function() prevMesh = r.MeshPartDetailLevel end)
+			end
+			pcall(function() r.QualityLevel = Enum.QualityLevel:FromValue(math.clamp(11 - blurAmount, 1, 10)) end)
+			pcall(function() r.MeshPartDetailLevel = Enum.MeshPartDetailLevel.Level04 end)
+		elseif prevQuality ~= nil then
+			pcall(function() r.QualityLevel = prevQuality end)
+			pcall(function() if prevMesh then r.MeshPartDetailLevel = prevMesh end end)
+			prevQuality, prevMesh = nil, nil
 		end
+	end
+	addToggle(newRow(rows, "Blurry textures", 40), function(on)
+		blurOn = on
+		applyBlur()
 	end, false, "blurry")
-	addSlider(newRow(rows, "Blur amount", 62), 1, 40, 14, function(v)
-		blurSize = v
-		if blur then blur.Size = v end
+	addSlider(newRow(rows, "Blur level", 62), 1, 10, 7, function(v)
+		blurAmount = v
+		if blurOn then applyBlur() end
 	end, true, "blurAmount")
+
+	-- stretch res: squashes the picture vertically so everything looks wider, like a stretched 4:3 screen.
+	-- It is applied last each frame, after the aimbot, so the aimbot still keeps the target in the middle.
+	local stretchOn, stretchAmount = false, 0.75
+	RunService:BindToRenderStep("LuianStretch", Enum.RenderPriority.Last.Value, function()
+		if not stretchOn then return end
+		local cam = workspace.CurrentCamera
+		cam.CFrame = cam.CFrame * CFrame.new(0, 0, 0, 1, 0, 0, 0, stretchAmount, 0, 0, 0, 1)
+	end)
+	addToggle(newRow(rows, "Stretch res", 40), function(on) stretchOn = on end, false, "stretchRes")
+	addSlider(newRow(rows, "Stretch amount (%)", 62), 40, 100, 75, function(v) stretchAmount = v / 100 end, true, "stretchAmount")
 
 	-- minecraft textures: every block gets a blocky game material picked from its color (green = grass, gray = stone,
 	-- brown = planks, yellow = sand, red = brick). Players and bots are left alone. Turning it off puts everything back.
