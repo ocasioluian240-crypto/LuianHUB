@@ -23,6 +23,7 @@ print("[LuianHUB] version GRAY-2 running")
 local Players = game:GetService("Players")
 local TweenService = game:GetService("TweenService")
 local UIS = game:GetService("UserInputService")
+local LITE = UIS.TouchEnabled and not UIS.KeyboardEnabled -- phone / tablet: lighter animations
 local RunService = game:GetService("RunService")
 local GuiService = game:GetService("GuiService")
 
@@ -47,7 +48,7 @@ local TAB_W = (WIN_W - 28) / #TAB_NAMES
 local visible = true
 local loading = true -- true while the loading screen is up (menu can't be toggled yet)
 local current = 1 -- selected tab
-local snowOn, snowWait = true, 0.12
+local snowOn, snowWait = true, (LITE and 0.4 or 0.12)
 
 local MAX_DISTANCE = 450 -- ESP and aimbot ignore players farther than this (studs)
 
@@ -139,9 +140,9 @@ titleGrad.Color = ColorSequence.new({
 })
 titleGrad.Offset = Vector2.new(-1, 0)
 titleGrad.Parent = title
-TweenService:Create(titleGrad,
+if not LITE then TweenService:Create(titleGrad,
 	TweenInfo.new(2.6, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true),
-	{ Offset = Vector2.new(1, 0) }):Play()
+	{ Offset = Vector2.new(1, 0) }):Play() end
 
 local hint = label(main, showMobileUI and "Tap LH to hide" or "RightShift to hide", 11, Enum.Font.Gotham, GRAY)
 hint.Position = UDim2.new(0, 14, 1, -24) hint.Size = UDim2.fromOffset(200, 18)
@@ -198,7 +199,7 @@ do
 			ColorSequenceKeypoint.new(1, WHITE),
 		})
 		g.Parent = ms
-		TweenService:Create(g, TweenInfo.new(6, Enum.EasingStyle.Linear, Enum.EasingDirection.Out, -1), { Rotation = 360 }):Play()
+		if not LITE then TweenService:Create(g, TweenInfo.new(6, Enum.EasingStyle.Linear, Enum.EasingDirection.Out, -1), { Rotation = 360 }):Play() end
 	end
 end
 
@@ -241,9 +242,13 @@ do
 					if item.kind == "bool" and item.page and item.get() then act[item.page] = true end
 				end
 				for i, d in ipairs(tabDots) do
-					d.BackgroundColor3 = WHITE -- dark dot on the white selected tab
-					tween(d, 0.25, { BackgroundTransparency = act[i] and 0 or 1 })
-				end
+	local want = act[i] and 0 or 1
+	if d:GetAttribute("st") ~= want then
+		d:SetAttribute("st", want)
+		d.BackgroundColor3 = WHITE
+		tween(d, 0.25, { BackgroundTransparency = want })
+	end
+end
 			end
 			task.wait(0.4)
 		end
@@ -442,8 +447,11 @@ end
 
 local activeDrag -- slider drag (gets the mouse X)
 local wheelDrag  -- color wheel drag (gets the input position)
+local lastDragState = false
 RunService.Heartbeat:Connect(function()
 	local dragging = (activeDrag ~= nil) or (wheelDrag ~= nil)
+	if dragging == lastDragState then return end
+	lastDragState = dragging
 	for _, sf in ipairs(pageScrollers) do sf.ScrollingEnabled = not dragging end
 end)
 local function addSlider(row, min, max, default, callback, noToggle, key)
@@ -716,17 +724,28 @@ RunService.Heartbeat:Connect(function()
 	end
 end)
 
-RunService.Stepped:Connect(function()
-	if not noclipOn then return end
-	local char = player.Character
-	if not char then return end
-	for _, p in ipairs(char:GetDescendants()) do
-		if p:IsA("BasePart") and p.CanCollide then
-			noclipParts[p] = true
-			p.CanCollide = false
+do
+	local list, listAt = {}, 0
+	RunService.Stepped:Connect(function()
+		if not noclipOn then return end
+		local char = player.Character
+		if not char then return end
+		local now = os.clock()
+		if now - listAt > 0.5 then
+			listAt = now
+			list = {}
+			for _, p in ipairs(char:GetDescendants()) do
+				if p:IsA("BasePart") then table.insert(list, p) end
+			end
 		end
-	end
-end)
+		for _, p in ipairs(list) do
+			if p.CanCollide then
+				noclipParts[p] = true
+				p.CanCollide = false
+			end
+		end
+	end)
+end
 
 ---------------------------------------------------------------- targets (players + bots/NPCs)
 -- every model that has a Humanoid is tracked here; getTargets() sorts them into players and bots
@@ -737,8 +756,15 @@ local function trackHumanoid(inst)
 		humModels[inst.Parent] = true
 	end
 end
-for _, d in ipairs(workspace:GetDescendants()) do trackHumanoid(d) end
 workspace.DescendantAdded:Connect(trackHumanoid)
+task.spawn(function()
+	local n = 0
+	for _, d in ipairs(workspace:GetDescendants()) do
+		n += 1
+		if n % 1500 == 0 then task.wait() end
+		trackHumanoid(d)
+	end
+end)
 
 local function findRoot(model, hum)
 	local root = model:FindFirstChild("HumanoidRootPart") or hum.RootPart or model.PrimaryPart
@@ -748,7 +774,11 @@ local function findRoot(model, hum)
 end
 
 -- returns a list of { model, hum, root, plr (nil for bots), name } for everything that can be targeted
+local targetsCache, targetsAt = {}, 0
 local function getTargets()
+	local nowT = os.clock()
+	if nowT - targetsAt < (LITE and 0.1 or 0.033) then return targetsCache end -- same list for every feature in this frame
+	targetsAt = nowT
 	local list = {}
 	local myChar = player.Character
 	for model in pairs(humModels) do
@@ -763,6 +793,7 @@ local function getTargets()
 			end
 		end
 	end
+	targetsCache = list
 	return list
 end
 
@@ -838,11 +869,24 @@ RunService.RenderStepped:Connect(function()
 	local myRoot = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
 	local origin = myRoot and myRoot.Position or cam.CFrame.Position
 
+	if not (anyOn or espOn.hl) then
+		if next(esp) then
+			for key in pairs(esp) do destroyEsp(key) end
+		end
+		return
+	end
+
 	local seen = {}
+	local made = 0
 	for _, t in ipairs(getTargets()) do
 		local char, hum, hrp = t.model, t.hum, t.root
-		local e = esp[char] or makeEsp(char, t.name)
 		seen[char] = true
+		local e = esp[char]
+		if not e then
+			if made >= 2 then continue end -- spread building over a few frames so turning ESP on does not freeze
+			made += 1
+			e = makeEsp(char, t.name)
+		end
 
 		-- highlight: glows through walls and works even when the player is off screen
 		if espOn.hl and hum and hrp and hum.Health > 0 and (hrp.Position - origin).Magnitude <= MAX_DISTANCE then
@@ -867,8 +911,9 @@ RunService.RenderStepped:Connect(function()
 		end
 
 		if not onScreen then
-			hideEsp(e)
+			if not e.hidden then hideEsp(e) e.hidden = true end
 		else
+			e.hidden = false
 			local top = cam:WorldToViewportPoint(hrp.Position + Vector3.new(0, 2.8, 0))
 			local bot = cam:WorldToViewportPoint(hrp.Position - Vector3.new(0, 3.2, 0))
 			local h = math.abs(bot.Y - top.Y)
@@ -1046,12 +1091,16 @@ do
 	local function scan()
 		local byText = {}
 		local n = 0
-		for _, o in ipairs(player.PlayerGui:GetDescendants()) do
-			n += 1
-			if n % 600 == 0 then task.wait() end
-			if o:IsA("TextLabel") and o.Text ~= "" and #o.Text < 40 and not inOurGui(o) then
-				local key = string.lower(o.Text)
-				byText[key] = byText[key] or o
+		for _, top in ipairs(player.PlayerGui:GetChildren()) do
+			if top ~= gui and top.Name ~= "LuianHUBLoader" and top.Name ~= "LuianCrosshair" then
+				for _, o in ipairs(top:GetDescendants()) do
+					n += 1
+					if n % 400 == 0 then task.wait() end
+					if o:IsA("TextLabel") and o.Text ~= "" and #o.Text < 40 then
+						local key = string.lower(o.Text)
+						byText[key] = byText[key] or o
+					end
+				end
 			end
 		end
 		local out = {}
@@ -1076,8 +1125,8 @@ do
 	end
 	task.spawn(function()
 		while gui.Parent do
-			pcall(scan)
-			task.wait(2)
+			if teamCheckOn then pcall(scan) end
+			task.wait(3)
 		end
 	end)
 	scanColorsNow = function() pcall(scan) end
@@ -1139,8 +1188,8 @@ local function refreshTeams()
 end
 task.spawn(function()
 	while gui.Parent do
-		pcall(refreshTeams)
-		task.wait(0.25)
+		if teamCheckOn or visible then pcall(refreshTeams) end
+		task.wait(0.5)
 	end
 end)
 local function announceTeam()
@@ -1179,9 +1228,15 @@ local function getAimPart(char, hrp)
 end
 
 -- true if nothing solid is between the camera and the part
+local visCache = setmetatable({}, { __mode = "k" })
 local function isVisible(char, part, origin)
+	local now = os.clock()
+	local c = visCache[char]
+	if c and c.part == part and now - c.t < (LITE and 0.15 or 0.08) then return c.v end
 	local result = workspace:Raycast(origin, part.Position - origin, rayParams)
-	return not result or result.Instance:IsDescendantOf(char)
+	local v = not result or result.Instance:IsDescendantOf(char)
+	visCache[char] = { t = now, v = v, part = part }
+	return v
 end
 
 -- runs just after the default camera script, so the camera snaps to the target every frame
@@ -2059,12 +2114,25 @@ do -- VISUAL tab (scoped so these locals do not count toward the 200-local limit
 		if on then
 			local mc = cfgItems.minecraft
 			if mc and mc.get() then toastMuted = true mc.set(false) toastMuted = false end
-			for _, o in ipairs(workspace:GetDescendants()) do strip(o) end
+			task.spawn(function()
+				local n = 0
+				for _, o in ipairs(workspace:GetDescendants()) do
+					n += 1
+					if n % 1500 == 0 then task.wait() end
+					strip(o)
+				end
+			end)
 			conn = workspace.DescendantAdded:Connect(function(o) task.defer(strip, o) end)
 		else
 			if conn then conn:Disconnect() conn = nil end
-			for _, s in ipairs(saved) do pcall(function() s[1][s[2]] = s[3] end) end
-			table.clear(saved)
+			local list = saved
+			saved = {}
+			task.spawn(function()
+				for i, sv in ipairs(list) do
+					if i % 1500 == 0 then task.wait() end
+					pcall(function() sv[1][sv[2]] = sv[3] end)
+				end
+			end)
 		end
 	end, false, "noTextures")
 
@@ -3866,7 +3934,7 @@ do
 	dot.Position = UDim2.fromOffset(114, 16) dot.Size = UDim2.fromOffset(7, 7) dot.BackgroundColor3 = WHITE
 	dot.BorderSizePixel = 0 dot.ZIndex = 5 dot.Parent = main
 	corner(dot, 4)
-	TweenService:Create(dot, TweenInfo.new(1.2, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true), { BackgroundTransparency = 0.8 }):Play()
+	if not LITE then TweenService:Create(dot, TweenInfo.new(1.2, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true), { BackgroundTransparency = 0.8 }):Play() end
 end
 
 toggleBtn.Activated:Connect(function()
@@ -3976,7 +4044,7 @@ task.spawn(function()
 			{ Position = UDim2.new(x + rng:NextNumber(-0.06, 0.06), 0, 1, 10) })
 		tw.Completed:Once(function() f:Destroy() end)
 		tw:Play()
-		task.wait(0.04)
+		task.wait(LITE and 0.15 or 0.04)
 	end
 end)
 
